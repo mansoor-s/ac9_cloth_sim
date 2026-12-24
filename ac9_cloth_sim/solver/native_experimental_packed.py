@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 The Newton Developers
 # SPDX-License-Identifier: Apache-2.0
 # Modified by AC9: pack two unchanged 16-lane particle solves per block.
-"""CUDA-only experimental elastic packing; no physics or iteration reduction."""
+"""GPU elastic packing; no physics or iteration reduction."""
 import warp as wp
+from native_tile_reduce import sum_lanes
 from newton._src.solvers.vbd.particle_vbd_kernels import MeshAdjacencyData, ParticleFlags, SIMSPIKE_BUCKLE_RATIO, SIMSPIKE_MEMBRANE_BW, TILE_SIZE_TRI_MESH_ELASTICITY_SOLVE, VBD_DEBUG_PRINTING_OPTIONS, evaluate_bw_membrane_force_hessian, evaluate_dihedral_angle_based_bending_force_hessian, evaluate_neo_hookean_membrane_force_hessian, evaluate_volumetric_neo_hookean_force_and_hessian, get_vertex_adjacent_edge_id_order, get_vertex_adjacent_face_id_order, get_vertex_adjacent_tet_id_order, get_vertex_num_adjacent_edges, get_vertex_num_adjacent_faces, get_vertex_num_adjacent_tets, simspike_buckle_factor
 
-@wp.func_native('#if defined(__CUDA_ARCH__)\n    unsigned int mask = 0xFFFFu << (threadIdx.x & 16);\n    return wp::warp_reduce(value, [](auto x, auto y) { return wp::add(x, y); }, mask);\n#else\n    return value;\n#endif\n')
+@wp.func_native(sum_lanes(16))
 def half_sum_vec(value: wp.vec3) -> wp.vec3:
     ...
 
-@wp.func_native('#if defined(__CUDA_ARCH__)\n    unsigned int mask = 0xFFFFu << (threadIdx.x & 16);\n    return wp::warp_reduce(value, [](auto x, auto y) { return wp::add(x, y); }, mask);\n#else\n    return value;\n#endif\n')
+@wp.func_native(sum_lanes(16))
 def half_sum_mat(value: wp.mat33) -> wp.mat33:
     ...
 @wp.kernel(module='unique', enable_backward=False, module_options={'enable_backward': False})

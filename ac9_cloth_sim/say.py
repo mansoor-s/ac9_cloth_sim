@@ -11,6 +11,7 @@ import bpy
 import blf
 
 from . import messages as MSG
+from . import redraw
 from .core import message_policy as POLICY
 from .i18n import tx
 
@@ -145,6 +146,7 @@ def lines_for(context):
     return out
 
 
+@redraw.drawing
 def _draw():
     context = bpy.context
     if (not _shown and not _problems) or context.region is None:

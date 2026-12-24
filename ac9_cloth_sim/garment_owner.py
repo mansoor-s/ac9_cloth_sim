@@ -7,6 +7,7 @@ No geometry creation, persistence migration, or document registry in readers.
 """
 import bpy
 import json
+from . import redraw
 
 CURRENT = object()
 GARMENT = 'ac9_garment_spec'
@@ -70,6 +71,7 @@ def owns(data, prop, spec, *, owner=CURRENT, context=None, legacy_name=None):
             and legacy_owner(spec, owner, context))
 
 
+@redraw.once
 def garment(spec, context=None, *, owner=CURRENT):
     if spec is None:
         return None

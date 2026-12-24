@@ -21,6 +21,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 
 from . import pattern_view as PV
 from . import placed_view as PLV
+from . import redraw
 from . import view_visibility as VV
 
 C_DOT = (1.0, 0.2, 0.15, 1.0)
@@ -422,6 +423,7 @@ def _view_state(context):
     return s, xy
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)
@@ -461,6 +463,7 @@ def _ring(xy, r, n=3):
     return out + out[:1]
 
 
+@redraw.drawing
 def _draw_pixel():
     """The cloth's dot not seen from here, on the screen, square as the dot is: on the back of the cloth a hollow
     square (white rim), behind something a faded dot in a dashed square."""

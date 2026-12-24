@@ -7,6 +7,8 @@
 - A drag starts from the solver's state only once that state has answered the last ask (no jump on a quick press).
 - The dashed outline: on from DASH_ON of a pin's points on the leash, off below DASH_OFF (a gap between).
 - A right click, Esc or the window left while a drag goes put the pin back (owner 12/15); a new left press lets it go.
+- Pull Other Pins: every ask of a drag has its number, its last one says that it is over; off, or for a typed place: none.
+- A pin that does not hold in place: in hand from the press on, its moves counted from where the cloth is; every end lets it go.
 - The pin's quaternion matrix is the solver's (newton_vbd _qmat): the outline drawn where the solver pulls.
 - end() leaves no draw handler.
 
@@ -18,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -30,6 +33,8 @@ import numpy as np                                           # noqa: E402
 import ac9_cloth_sim                                         # noqa: E402
 ac9_cloth_sim.register()
 from ac9_cloth_sim import pin_live as PL                     # noqa: E402
+from ac9_cloth_sim import view_visibility as VV              # noqa: E402
+from mathutils import Matrix                                 # noqa: E402
 
 
 def state(folder):
@@ -137,6 +142,155 @@ class PinLive(unittest.TestCase):
         st['drag'] = {'k': 0, 'moved': False, 'last': None}
         self.assertFalse(PL.interrupt(NS(_pinlive=st), NS(window=None), NS(type='MOUSEMOVE', value='NOTHING')))
         self.assertIsNotNone(st['drag'])
+
+    def test_other_pins_come_along_with_a_numbered_drag(self):
+        from ac9_cloth_sim import pin_gizmo as PG
+        props = bpy.context.scene.ac9_cloth_sim
+        st, op, ctx = self.st, NS(_pinlive=self.st), NS(window=None, workspace=NS(status_text_set=lambda t: None))
+        place = {'pivot': [0, 0, 0], 'quat': [1, 0, 0, 0], 'move': [0, 0, 0.01]}
+        said = lambda: {k: v for k, v in asked(st).items() if k in ('along', 'over')}
+
+        def drag():
+            put_state(st, st['seq'], {'a': {**place, 'move': [0, 0, 0]}})
+            st['drag'] = {'k': 0, 'p0': np.zeros(3), 'moved': True, 'start': None, 'last': place}
+            self.assertTrue(PL._start(st))
+            PL._write(st, {'moves': {'a': place}})
+        old = props.pull_lower_pins, PG._st, PG.dragging
+        try:
+            props.pull_lower_pins = True
+            drag()
+            self.assertEqual(said(), {'along': 1})
+            st['rest'] = {'b'}
+            PL._write(st, {})                                       # another pin switched off meanwhile
+            self.assertEqual(said(), {'along': 1})
+            PL.release(op, ctx, None)
+            self.assertEqual(said(), {'along': 1, 'over': True})
+            self.assertEqual(asked(st)['release'], ['a'])
+            self.assertEqual(asked(st)['moves'], {'a': place})      # the others are the solver's to move
+            drag()
+            self.assertEqual(said(), {'along': 2})
+            PL.cancel(op, ctx)
+            self.assertEqual(said(), {'along': 2, 'over': True})
+            self.assertEqual(asked(st)['moves']['a']['move'], [0, 0, 0])
+            PL.along(st)                                            # a handle, let go
+            st['gz'] = {'k': 0}
+            PL._write(st, {'moves': {'a': place}})
+            self.assertEqual(said(), {'along': 3})
+            PG.dragging = lambda: False
+            self.assertTrue(PG.end_if_let_go(st))
+            self.assertEqual(said(), {'along': 3, 'over': True})
+            for back in (False, True):                              # the G key
+                PL.along(st)
+                st['key'] = {'mode': 'move', 'axis': None, 'g': {'k': 0}, 'back': dict(place, move=[0, 0, 0])}
+                PL._write(st, {'moves': {'a': place}})
+                n = said()
+                self.assertNotIn('over', n)
+                PL._key_end(op, st, ctx, back)
+                self.assertEqual(said(), {**n, 'over': True})
+                self.assertEqual(asked(st)['moves']['a']['move'], [0, 0, 0] if back else [0, 0, 0.01])
+            st.update(sel=0, base=np.zeros((2, 3)), W=np.ones((2, 2), np.float32))
+            PG._st = lambda: (op, st)
+            wm = bpy.context.window_manager.ac9_pin_live
+            wm.move = (0, 0, 0.02)                                  # typed: this pin alone
+            self.assertEqual(said(), {})
+            self.assertAlmostEqual(asked(st)['moves']['a']['move'][2], 0.02)
+            props.pull_lower_pins = False
+            drag()
+            PL.release(op, ctx, None)
+            self.assertEqual(said(), {})
+        finally:
+            props.pull_lower_pins, PG._st, PG.dragging = old
+
+    def test_a_pin_that_only_moves_the_cloth_is_in_hand_until_let_go(self):
+        from ac9_cloth_sim import pin_gizmo as PG
+        st, ctx = self.st, NS(window=None, mode='OBJECT', workspace=NS(status_text_set=lambda t: None), temp_override=lambda **k: nullcontext())
+        cloth = np.array([[0.0, 0.0, 0.5], [0.2, 0.0, 0.5]])
+        st.update(free={'a'}, base=cloth + (0, 0, 0.5), W=np.array([[1.0, 1.0], [0.0, 0.0]], np.float32), sel=0)
+        op = NS(_pinlive=st, ob=NS(matrix_world=Matrix.Identity(4), data=None), proc=1, _view_at=lambda c, e: (None,) * 4)
+        event = NS(type='G', ctrl=False, shift=False, alt=False, oskey=False, mouse_x=0, mouse_y=0)
+        old = PL._cloth, PL._pick, PG._center, PG.dragging, PG.highlighted, VV.object_allowed
+        n = [0]
+
+        def let_go(moved, at_first=False):
+            n[0] += 1
+            self.assertEqual(asked(st)['hand'], {})
+            self.assertEqual(asked(st)['free'], ['a'])
+            self.assertIn('a', asked(st)['release'])                 # (written again until it is read)
+            self.assertNotIn('a', st.get('asked', {}))
+            if moved is not None:
+                self.assertAlmostEqual(asked(st)['moves']['a']['move'][2], moved)
+            np.testing.assert_allclose(PG.handle_center(op, st, 0), [0.1, 0, 0.5])
+        try:
+            PL._cloth, PG._center = (lambda s: cloth.copy()), (lambda *a: np.array([0.1, 0.0, 0.5]))
+            PL._pick = lambda *a: (0, np.array([0.05, 0.0, 0.5]), None, None, None)
+            PG.highlighted, PG.dragging, VV.object_allowed = (lambda: None), (lambda: False), (lambda *a: True)
+            for end in ('release', 'click', 'cancel'):
+                st['wait_seq'] = st['seq'] = st['seq'] + 1            # the solver has not answered yet: no matter here
+                self.assertTrue(PL.press(op, ctx, event))
+                self.assertEqual(asked(st)['hand'], {'a': n[0] + 1})
+                self.assertNotIn('moves', asked(st))
+                self.assertEqual(st['drag']['start'], {'pivot': [0.05, 0.0, 0.5], 'quat': [1, 0, 0, 0], 'move': [0, 0, 0]})
+                np.testing.assert_allclose(PL.base(st, 0), cloth)
+                np.testing.assert_allclose(PL.base(st, 1), st['base'])
+                if end != 'click':
+                    st['drag'].update(moved=True, last=dict(st['drag']['start'], move=[0, 0, 0.1]))
+                    PL._write(st, {'moves': {'a': st['drag']['last']}})
+                    self.assertIn('a', st['asked'])
+                    np.testing.assert_allclose(PG.handle_center(op, st, 0), [0.1, 0, 0.6])
+                (PL.cancel(op, ctx) if end == 'cancel' else PL.release(op, ctx, event))
+                let_go({'release': 0.1, 'click': None, 'cancel': 0.0}[end])
+            for back in (False, True):                               # the G key
+                self.assertTrue(PL._key_start(op, st, ctx, event))
+                self.assertEqual(asked(st)['hand'], {'a': n[0] + 1})
+                PL._write(st, {'moves': {'a': PG.ask(st['key']['g'], 'move', 2, 0.1)}})
+                self.assertAlmostEqual(asked(st)['moves']['a']['move'][2], 0.1)
+                PL._key_end(op, st, ctx, back)
+                let_go(0.0 if back else 0.1)
+            st['gz'] = PG._begin(op, st)                             # a handle
+            PL._write(st, {'moves': {'a': PG.ask(st['gz'], 'move', 2, 0.1)}})
+            self.assertEqual(asked(st)['hand'], {'a': n[0] + 1})
+            self.assertTrue(PG.end_if_let_go(st))
+            let_go(None)
+            st['gz'] = PG._begin(op, st)                             # taken again at once: the last asks are not of this time
+            PL._write(st, {})
+            self.assertEqual(asked(st)['hand'], {'a': n[0] + 1})
+            self.assertNotIn('moves', asked(st))
+            PL._guard(st, lambda: 1 / 0)                             # an error: not left hanging in the air
+            let_go(None)
+        finally:
+            PL._cloth, PL._pick, PG._center, PG.dragging, PG.highlighted, VV.object_allowed = old
+
+    def test_hold_in_place_switched_in_the_middle(self):
+        from ac9_cloth_sim import pin_paint as PP
+        st, ctx = self.st, NS(window=None, workspace=NS(status_text_set=lambda t: None))
+        place = {'pivot': [0, 0, 0], 'quat': [1, 0, 0, 0], 'move': [0, 0, 0.1]}
+        pins, st['wait_seq'] = [{'id': 'a', 'hold': False}, {'id': 'b'}], 0
+        old = PP.record_text, PP.load, PL._cloth
+        try:
+            PP.record_text, PP.load, PL._cloth = (lambda c: {PP.STORE_PROP: json.dumps(pins)}), (lambda text=None: pins), (lambda s: np.ones((1, 3)))
+            self.assertTrue(PL.sync_rest(st, ctx))
+            self.assertEqual((asked(st)['free'], asked(st)['hand'], asked(st)['rest']), (['a'], {}, []))
+            self.assertFalse(PL.waiting(st))
+            self.assertFalse(PL.sync_rest(st, ctx))
+            st['drag'] = {'k': 0, 'p0': np.zeros(3), 'moved': True, 'start': None, 'last': place}
+            PL._start(st)
+            PL._write(st, {'moves': {'a': place, 'b': place}})
+            del pins[0]['hold']
+            self.assertTrue(PL.sync_rest(st, ctx))
+            self.assertEqual((asked(st)['free'], asked(st)['hand']), ([], {}))
+            self.assertEqual(asked(st)['moves'], {'b': place})        # its way from another place: not asked of it now
+            self.assertIsNone(st['drag'])
+            self.assertEqual(st['own'], {})
+            pins[0]['hold'] = False
+            PL.sync_rest(st, ctx)
+            put_state(st, st['seq'], {})
+            PL._read_state(st)
+            self.assertFalse(PL.waiting(st))
+            del pins[0]['hold']
+            PL.sync_rest(st, ctx)
+            self.assertTrue(PL.waiting(st))                           # a drag starts from where the solver has it hold
+        finally:
+            PP.record_text, PP.load, PL._cloth = old
 
     def test_quaternion_matches_the_solver(self):
         src = (Path(PL.__file__).parent / 'solver' / 'newton_vbd.py').read_text(encoding='utf-8')

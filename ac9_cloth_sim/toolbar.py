@@ -36,6 +36,7 @@ from mathutils.geometry import intersect_line_plane
 
 from . import click_log as CL
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import selection as SEL
 from .core import guide_kind as GK
@@ -580,6 +581,7 @@ def clear_hint():
         _hint['text'] = None
 
 
+@redraw.drawing
 def _draw_hint():
     if not _hint['text']:
         return

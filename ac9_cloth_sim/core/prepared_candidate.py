@@ -27,7 +27,7 @@ class Candidate:
     def _initialize(self, python, environment, idx, avatar, config_path, generation, positions):
         from ..solver.runtime_guard import before_launch
         before_launch(environment)
-        self.python = str(Path(python).resolve())
+        self.python = protocol.interpreter_path(python)
         self.environment = dict(environment)
         self.generation = generation
         self.token = uuid.uuid4().hex

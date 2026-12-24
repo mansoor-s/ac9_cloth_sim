@@ -25,6 +25,7 @@ import hashlib
 
 import bpy
 from . import garment_owner as GO
+from . import redraw
 import numpy as np
 from mathutils import Matrix, Vector
 from .i18n import tx, rpt
@@ -227,6 +228,7 @@ def layout_matches(ob, V):
     return same_layout(F.reshape(-1, 2), V, atol=CARRY_ATOL)
 
 
+@redraw.once
 def objects(spec=None, *, owner=GO.CURRENT):
     """{piece: object} for every piece an object holds (a pair's mirrored piece maps to the same object), of the
     garment of spec (all garments if None)."""
@@ -2568,6 +2570,7 @@ def any_seen(spec):
     return any(o.visible_get() for o in set(objects(spec).values()))
 
 
+@redraw.once
 def shown(context, spec, outlines, include_off=False):
     """{piece: (layout mm (n, 2), triangles (m, 3), world m (n, 3), topology key, shape key)} for every piece a placed object
     shows (a pair's mirrored piece: the Mirror modifier's half, its layout points the source's mirrored into its own

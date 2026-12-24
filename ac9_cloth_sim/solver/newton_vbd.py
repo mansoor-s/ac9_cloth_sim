@@ -145,6 +145,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kernel_factory_memo as _KFM
 import newton._src.geometry.narrow_phase as _NPH
 _KFM.install(_NPH)
+# Check before acknowledging standby, and on cold starts. AMD Warp exposes
+# HIP devices through the CUDA-compatible API, so is_cuda alone is insufficient.
+_REQUIRE_HIP = sys.platform.startswith('linux') and os.environ.get('AC9_REQUIRE_HIP') == '1'
+if _REQUIRE_HIP and not getattr(wp.get_device(), 'is_hip', False):
+    raise SystemExit('AC9: No HIP device available. Check ROCm and the AMD Warp installation in Newton Python.')
 if globals().get('_AC9_PREWARM'):
     # run_stages.py --standby: only the imports above (the kernels' compile-time switches come from this config)
     raise SystemExit
@@ -397,7 +402,9 @@ if len(BIND_V):
 # edges this stage starts with stretched past 3x (and 20 mm over) their pattern length (the bound vertices left out: they are put
 # back on their triangles): a vertex that fell or was dragged off its cloth. Warned at the start (start_check
 # problems, Fable 2026-10-28: a placket vertex's 3 edges at 370-794 mm went unseen over a dozen runs)
-_se = np.unique(np.sort(np.r_[F_FULL[:, [0, 1]], F_FULL[:, [1, 2]], F_FULL[:, [2, 0]]], 1), axis=0)
+_se = np.sort(np.r_[F_FULL[:, [0, 1]], F_FULL[:, [1, 2]], F_FULL[:, [2, 0]]], 1).astype(np.int64)
+_se = np.unique(_se[:, 0] * len(X_full) + _se[:, 1])      # as one number: a tenth of the time of unique rows
+_se = np.stack([_se // len(X_full), _se % len(X_full)], 1)
 _se = _se[~np.isin(_se, BIND_V).any(1)]
 _sfl = np.asarray(d['flat'], np.float64)
 _sl3 = np.linalg.norm(X_full[_se[:, 0]].astype(np.float64) - X_full[_se[:, 1]], axis=1)
@@ -607,6 +614,10 @@ if len(STATIC_TRI):
 _trace('gpu_init_begin')
 wp.init()
 _trace('gpu_init_end')
+if sys.platform.startswith('linux') and wp.is_cuda_available():
+    device = wp.get_device()
+    log['device'] = dict(backend='hip' if getattr(device, 'is_hip', False) else 'cuda', name=device.name,
+                         arch=getattr(device, 'arch_name', None) or getattr(device, 'arch', None))
 # No usable CUDA device (no NVIDIA driver, or one older than Warp accepts): Warp falls back to the CPU, where a garment
 # runs for many minutes without ending (the pants: 93 of 140 frames of one stage in 25 min, 2026-11-13) and the person
 # is told nothing. Stop instead; Blender reads this line and asks for a driver update (core/gpu_failure.py).
@@ -999,11 +1010,17 @@ PIN_SOFT = ([], [], [])   # vertex, target (m), N/m
 PIN_OF = []               # per soft-pin spring: its pin's place in PIN_IDS (moving a pin in Live moves its targets)
 PIN_IDS = []
 PIN_REST0 = set()          # pins handed in resting (Live: built, held at no stiffness until switched on)
+PIN_FREE0 = set()          # pins that only move the cloth ("free": they hold it while they are in hand)
+PIN_MOVES = bool(cfg.get('live') or cfg.get('pin_script') or cfg.get('pin_move_file'))
 log_pins = []
 for _pn in cfg.get('pins') or []:
+    if _pn.get('free') and not PIN_MOVES:
+        continue                # nobody there to take it in hand
     PIN_IDS.append(str(_pn.get('id', f'pin-{len(PIN_IDS) + 1}')))
     if _pn.get('rest'):
         PIN_REST0.add(PIN_IDS[-1])
+    if _pn.get('free'):
+        PIN_FREE0.add(PIN_IDS[-1])
     _pv = np.asarray(_pn['verts'], np.int64)
     # optional "points" [[x, y, z] m] per vertex: the soft pin's target (a skin point handed in), else its start
     _pt = np.asarray(_pn['points'], float) if _pn.get('points') is not None else None
@@ -2564,7 +2581,7 @@ if PIN_SOFT[0]:
 # Inside the frame the targets step evenly every substep (_pin_step in _substep_a: one frame is one replayed graph,
 # Python cannot run between its substeps); the head of the next frame puts them back on the exact values.
 PINMV = None
-if PIN_SOFT[0] and (cfg.get('live') or cfg.get('pin_script') or cfg.get('pin_move_file')):
+if PIN_SOFT[0] and PIN_MOVES:
     _pof = np.asarray(PIN_OF, np.int64)
     PINMV = {'of': _pof, 'base': np.asarray(PIN_SOFT[1], np.float64), 'n': len(PIN_IDS),
              'idx': np.asarray(PIN_SOFT[0], np.int64),
@@ -2586,11 +2603,28 @@ if PIN_SOFT[0] and (cfg.get('live') or cfg.get('pin_script') or cfg.get('pin_mov
     # resting pins (owner 12/15: switched off and on in Live): their springs at no stiffness, the rest as built
     PINMV['k'] = np.asarray(PIN_SOFT[2], np.float32)
     PINMV['rest'] = set()
+    # pins that only move the cloth: which, those in hand (pin: the number of the taking), and the places at the start
+    PINMV['free'], PINMV['hand'] = {PIN_IDS.index(i_) for i_ in PIN_FREE0}, {}
+    PINMV['start'] = PINMV['base'].copy()
+    PINMV['along'], PINMV['drag'] = None, None    # the drag the other pins come along with (pin_along.py), the last one's number
+    PINMV['k_now'], PINMV['from'] = PINMV['k'].copy(), PINMV['tgt']
 
     @_kernel
     def _pin_step(t: wp.array(dtype=wp.vec3), s: wp.array(dtype=wp.vec3)):
         i = wp.tid()
         t[i] = t[i] + s[i]
+
+
+def _pin_loose():
+    """The pins that hold nothing now: those resting, and those that only move the cloth and are not in hand."""
+    return {PIN_IDS.index(i_) for i_ in PINMV['rest']} | (PINMV['free'] - set(PINMV['hand']))
+
+
+def _pin_firm():
+    """The springs' stiffness with every other pin holding fast."""
+    k_ = PINMV['k'].copy()
+    k_[np.isin(PINMV['of'], list(_pin_loose()))] = 0.0
+    return k_
 
 
 def _pin_rest(ids, f_):
@@ -2600,28 +2634,29 @@ def _pin_rest(ids, f_):
     ids = set(ids) & set(PIN_IDS)
     if ids == P['rest']:
         return
-    k_ = P['k'].copy()
-    for i_ in ids:
-        k_[P['of'] == PIN_IDS.index(i_)] = 0.0
-    for i_ in P['rest'] - ids:
+    was_, P['rest'] = P['rest'], ids
+    P['k_now'] = k_ = _pin_firm()
+    for i_ in was_ - ids:
         # switched on again: from where the cloth hangs now, walked back to its goal (its start when never moved)
         # at the per-frame cap like any move, not pulled there at once (Fable 12/15: a pin never moved had no goal,
         # and its targets stayed at the start while the cloth fell)
         j_ = PIN_IDS.index(i_)
         sel_ = P['of'] == j_
-        if not sel_.any():
+        if not sel_.any() or j_ in P['free']:
             continue
         base_ = P['base'][sel_]
         P['cur'][j_] = _pin_fit(base_, s0.particle_q.numpy().astype(np.float64)[P['idx'][sel_]])
         if P['goal'][j_] is None:
             P['goal'][j_] = (base_.mean(0), np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(3))
     solver.ac9_pin_stiffness.assign(k_)
-    P['rest'] = ids
     log['pin_move'].setdefault('rest', []).append([f_, sorted(ids)])
 
 
 if PINMV is not None and PIN_REST0:
     _pin_rest(PIN_REST0, 0)
+if PINMV is not None and PINMV['free']:
+    PINMV['k_now'] = _pin_firm()
+    solver.ac9_pin_stiffness.assign(PINMV['k_now'])
 
 
 def _qmul(a, b):
@@ -2681,6 +2716,128 @@ def _pin_repivot(mv, c2):
     return (c2, q, t + (c - c2) - _qmat(q) @ (c - c2))
 
 
+def _pin_held():
+    """Where the held points are now."""
+    return s0.particle_q.numpy().astype(np.float64)[PINMV['idx']]
+
+
+def _pin_places(j_, mv):
+    """Where the move mv puts pin j_'s points."""
+    b_ = PINMV['base'][PINMV['of'] == j_]
+    return b_ if mv is None else _pin_apply(mv, b_)
+
+
+def _pin_here(j_, x_):
+    """Pin j_ holds the cloth where it is (x_: where the held points are): each point there, not only the pin as a whole, so
+    the cloth under it lies as it has come to lie."""
+    P = PINMV
+    sel_ = P['of'] == j_
+    c_, q_, m_ = P['cur'][j_] = P['goal'][j_] = _pin_fit(P['base'][sel_], x_[sel_])
+    P['base'][sel_] = (x_[sel_] - c_ - m_) @ _qmat(q_) + c_
+    P['leashed'][j_], P['rel'][j_] = False, None
+    P['tgt'][sel_] = _pin_apply(P['cur'][j_], P['base'][sel_])
+
+
+def _pin_hands(asked, f_):
+    """The pins that only move the cloth. "free": which; "hand" {pin: n}: those the screen has in hand, taken for the n-th
+    time. In hand a pin holds as any other, its moves counted from where the cloth was when it was taken; let go, it holds
+    nothing and the cloth falls with it. One that is to hold from now on ("free" no more) does so where the cloth is."""
+    P = PINMV
+    if asked.get('free') is None and not P['free']:
+        return
+    was_, had_ = P['free'], P['hand']
+    if asked.get('free') is not None:
+        P['free'] = {PIN_IDS.index(k_) for k_ in asked['free'] if k_ in PIN_IDS}
+    P['hand'] = {PIN_IDS.index(k_): n_ for k_, n_ in (asked.get('hand') or {}).items() if k_ in PIN_IDS and PIN_IDS.index(k_) in P['free']}
+    take_ = {j_ for j_, n_ in P['hand'].items() if had_.get(j_) != n_}
+    if (P['free'], P['hand']) == (was_, had_):
+        return
+    x_ = _pin_held()
+    for j_ in take_ | (was_ - P['free']):
+        sel_ = P['of'] == j_
+        if not sel_.any():
+            continue
+        if j_ in take_:
+            P['base'][sel_] = x_[sel_]
+            P['cur'][j_] = P['goal'][j_] = (x_[sel_].mean(0), np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(3))
+            P['leashed'][j_], P['rel'][j_] = False, None
+            P['tgt'][sel_] = x_[sel_]
+        else:
+            P['base'][sel_] = P['start'][sel_]
+            _pin_here(j_, x_)
+    for j_ in P['free'] - set(P['hand']):
+        P['cur'][j_] = P['goal'][j_] = P['rel'][j_] = None
+        P['leashed'][j_] = False
+    if P['along'] is None:
+        P['k_now'] = _pin_firm()
+        solver.ac9_pin_stiffness.assign(P['k_now'])
+    solver.ac9_pin_target.assign(P['tgt'].astype(np.float32))
+    P['moved'] = P['state_due'] = True
+    log['pin_move'].setdefault('hand', []).append([f_, sorted(PIN_IDS[j_] for j_ in P['hand']), len(P['free'])])
+
+
+def _pin_over(asked):
+    """The drag the other pins come along with ends before what is asked now: another one is asked, or it was a drag of pins
+    that only move the cloth and they are let go (the others then hold where they have come to at once)."""
+    P, A = PINMV, PINMV['along']
+    if A is None:
+        return
+    mv_ = _pin_asked(asked)
+    hand_ = asked.get('hand') or {}
+    if (asked.get('along') != A['n'] or set(mv_) - A['moved']
+            or all(j_ in P['free'] and hand_.get(PIN_IDS[j_]) != P['hand'].get(j_) for j_ in A['moved'])):
+        _pin_along_end(mv_)
+
+
+def _pin_asked(asked):
+    return {PIN_IDS.index(k_): _pin_mv(m_) for k_, m_ in (asked.get('moves') or {}).items() if k_ in PIN_IDS}
+
+
+def _pin_along(asked):
+    """Pull Other Pins: an ask with "along" is of the drag of that number, and the other pins come along with it
+    (pin_along.py); "over": that drag has ended, they hold fast again when the dragged pin is there."""
+    import pin_along as PA
+    P, A = PINMV, PINMV['along']
+    n_, mv_ = asked.get('along'), _pin_asked(asked)
+    if A is None and set(mv_) - _pin_loose() and n_ is not None and n_ != P['drag']:
+        w_ = float(model.particle_mass.numpy()[:N_G].sum()) * 9.81
+        P['drag'], P['along'] = n_, {
+            'n': n_, 'moved': set(mv_), 'over': 0, 'calm': 0, 'from': {j_: _pin_places(j_, P['goal'][j_]) for j_ in mv_},
+            'pins': PA.Along(P['of'], P['k_now'], P['tgt'], _pin_held(), mv_, w_)}
+        A = P['along']
+    if A is not None and asked.get('over'):
+        A['over'] = A['over'] or 1
+        if _pin_back(A, mv_):
+            _pin_along_end(mv_)
+
+
+def _pin_back(A, mv_):
+    """Are the dragged pins, moved by mv_, where the drag took them from?"""
+    return all(np.abs(_pin_places(j_, mv_.get(j_, PINMV['goal'][j_])) - p_).max() < 5e-4 for j_, p_ in A['from'].items())
+
+
+def _pin_along_end(mv_=()):
+    """The pins that came along hold the cloth where it is now, or go back to their places with the dragged one (mv_: the
+    moves asked just now)."""
+    P = PINMV
+    A, P['along'] = P['along'], None
+    P['k_now'] = _pin_firm()
+    solver.ac9_pin_stiffness.assign(P['k_now'])
+    x_, back_ = _pin_held(), _pin_back(A, dict(mv_))
+    gone_ = {j_: d_ for j_, d_ in A['pins'].gone(P['tgt'], x_).items() if j_ not in _pin_loose()}
+    for j_ in gone_:
+        if not back_:
+            _pin_here(j_, x_)
+            continue
+        sel_ = P['of'] == j_
+        P['cur'][j_] = _pin_fit(P['base'][sel_], x_[sel_])
+        if P['goal'][j_] is None:
+            P['goal'][j_] = (P['base'][sel_].mean(0), np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(3))
+        P['tgt'][sel_] = _pin_apply(P['cur'][j_], P['base'][sel_])
+    P['moved'] = P['state_due'] = True                      # (the solver's targets are written again)
+    log['pin_move'].setdefault('along', []).append([A['n'], back_, {PIN_IDS[j_]: round(d_ * 1000, 1) for j_, d_ in gone_.items()}])
+
+
 def _pin_move_frame(f_):
     """Set this frame's pin targets and per-substep steps (the head of frame f_)."""
     P = PINMV
@@ -2706,8 +2863,11 @@ def _pin_move_frame(f_):
     if asked is not None:
         if asked.get('rest') is not None:
             _pin_rest(asked['rest'], f_)
+        _pin_over(asked)
+        _pin_hands(asked, f_)
+        _pin_along(asked)
         for k_, m_ in (asked.get('moves') or {}).items():
-            if k_ not in PIN_IDS:
+            if k_ not in PIN_IDS or PIN_IDS.index(k_) in P['free'] - set(P['hand']):
                 continue
             mv_ = _pin_mv(m_)
             if not (all(np.isfinite(x_).all() for x_ in mv_) and np.linalg.norm(mv_[1]) > 1e-6):
@@ -2728,7 +2888,7 @@ def _pin_move_frame(f_):
             # while the cloth lags), follow on at most cfg 'pin_release_follow_mm' further, the rest dropped. Shorter
             # than the leash (the same length left the farthest point on the leash for good, Fable 12/14). A pin
             # that has arrived and does not pull is left as it is (no turn mixed in by the fit)
-            if (k_ in PIN_IDS and P['goal'][PIN_IDS.index(k_)] is not None
+            if (k_ in PIN_IDS and P['goal'][PIN_IDS.index(k_)] is not None and PIN_IDS.index(k_) not in P['free']
                     and (P['of'] == PIN_IDS.index(k_)).any()):
                 j_ = PIN_IDS.index(k_)
                 P['rel'][j_] = 0
@@ -2744,6 +2904,14 @@ def _pin_move_frame(f_):
                 a_ = 1.0 if far_ < 1e-9 else min(1.0, float(cfg.get('pin_release_follow_mm', 5.0)) * 0.001 / far_)
                 P['goal'][j_] = (g_[0], _qslerp(c_[1], g_[1], a_), c_[2] + a_ * (g_[2] - c_[2]))
         P['seq'] = asked.get('seq', asked.get('frame'))
+    A = P['along']
+    if A is not None and A['over']:
+        import pin_along as PA
+        A['over'] += 1
+        A['calm'] = A['calm'] + 1 if all(P.get('arrived', {}).get(j_) and not P['leashed'][j_] for j_ in A['moved']) else 0
+        if A['calm'] > PA.SETTLE or A['over'] > PA.LATEST:
+            _pin_along_end()
+            A = None
     t0_ = P['tgt']
     t1_ = t0_.copy()
     nsub_ = SUB_LIVE if (PRESEWN and not PRESEWN_STATE['fast']) else sub
@@ -2814,17 +2982,25 @@ def _pin_move_frame(f_):
     if P['moved'] and 'step_check_mm' not in log['pin_move']:
         # the substeps' steps must have landed on this frame's head (else the substep count read here is wrong)
         log['pin_move']['step_check_mm'] = round(float(np.abs(solver.ac9_pin_target.numpy() - t0_).max()) * 1000, 4)
+    if A is not None:
+        x_ = (s0.particle_q.numpy().astype(np.float64) if q_now is None else q_now)[P['idx']]
+        P['k_now'] = A['pins'].stiffness(_pin_firm().astype(np.float64), t1_, x_).astype(np.float32)
+        solver.ac9_pin_stiffness.assign(P['k_now'])
+        for j_ in A['pins'].gone(t1_, x_):
+            c_ = _pin_fit(P['base'][P['of'] == j_], x_[P['of'] == j_])
+            c_ = {'pivot': c_[0].tolist(), 'quat': c_[1].tolist(), 'move': c_[2].tolist()}
+            state_[PIN_IDS[j_]] = {**c_, 'arrived': True, 'leashed': 0, 'leashed_share': 0.0, 'lag_mm': 0.0, 'goal': c_}
     moved_ = bool(np.any(t1_ != t0_))
     if moved_ or P['moved']:
         solver.ac9_pin_target.assign(t0_.astype(np.float32))
         P['step'].assign(((t1_ - t0_) / nsub_).astype(np.float32))
     P['moved'] = moved_
-    P['tgt'] = t1_
+    P['from'], P['tgt'] = t0_, t1_
     sp_ = cfg.get('pin_state_file')
     # written whenever what the screen shows changes, the frame a pin arrives included (Astra 12/14: written only
     # while moving, the last word was 'not arrived' and the target's outline stayed)
     key_ = {k_: (v_['arrived'], v_['leashed'] > 0, round(v_['leashed_share'], 2)) for k_, v_ in state_.items()}
-    if sp_ and state_ and (moved_ or asked is not None or key_ != P.get('shown') or P.get('state_due')):
+    if sp_ and (state_ or P['free']) and (moved_ or asked is not None or key_ != P.get('shown') or P.get('state_due')):
         # back to the screen: where each pin's move has come to, and whether it is held on the leash. What was
         # written is kept only once it is written (the screen reading it can make the replace fail: then again)
         try:
@@ -4075,10 +4251,7 @@ if hasattr(solver, 'ac9_layer_crossings') and cfg.get('layers_coupled', True):
     from layer_patch_runtime import GraphRecovery
     LAYER_RECOVERY = GraphRecovery(globals(), out)
 
-_trace('graph_begin')
-if globals().get('_AC9_BUSY_BEGIN') is not None:     # the first capture of a version builds kernels (54 s seen)
-    _AC9_BUSY_BEGIN('graph')
-graph = None
+graph = graph_free = SPLIT_GRAPHS = None
 _native_pairs = []
 
 
@@ -4096,40 +4269,55 @@ def _capture_frame():
     return frame.graph
 
 
-if cfg.get('graph', True) and wp.get_device().is_cuda:
-    # stream capture records the launches without running them; an even substep count leaves s0/s1 as they were
-    assert sub % 2 == 0
-    # The solver sizes its body-contact state from the model and grows it to contacts.soft_contact_max at the first
-    # step. A larger soft_contact_max (the deep push's extra contacts) made that growth happen inside the capture,
-    # which a conditional graph refuses ("memory allocation"): grow it here first.
-    if (hasattr(solver, '_init_body_particle_contact_state') and contacts.soft_contact_max > 0
-            and solver.body_particle_contact_penalty_k.shape[0] < contacts.soft_contact_max):
-        solver._init_body_particle_contact_state(contacts.soft_contact_max)
-    graph = _capture_frame()
-SPLIT_GRAPHS = None
-if graph is not None and os.environ.get('AC9_TEST_SPLIT_GRAPH'):
-    # test (claude 11/03): the same launches as 2*sub graphs (before / after solver.step), a slot after each step
-    def _split_capture():
-        out_ = []
-        for _ in range(sub):
-            for part in (_substep_a, _substep_b):
-                with (LAYER_RECOVERY.capture() if LAYER_RECOVERY and part is _substep_a else wp.ScopedCapture()) as cap:
-                    part()
-                out_.append(cap.graph)
-        return out_
-    SPLIT_GRAPHS = _split_capture()
-    SPLIT_GRAPHS_FREE = SPLIT_GRAPHS
-    if FREE is not None:
-        FREE['launch'] = True; SPLIT_GRAPHS_FREE = _split_capture(); FREE['launch'] = False
-graph_free = graph                             # the substeps with the freeing kernels (see FREE['launch'])
-if graph is not None and FREE is not None and not FREE['launch']:
-    FREE['launch'] = True
-    graph_free = _capture_frame()
-    FREE['launch'] = False
+def _make_graphs():
+    global graph, graph_free, SPLIT_GRAPHS, SPLIT_GRAPHS_FREE
+    _trace('graph_begin')
+    if globals().get('_AC9_BUSY_BEGIN') is not None:     # the first capture of a version builds kernels (54 s seen)
+        _AC9_BUSY_BEGIN('graph')
+    if cfg.get('graph', True) and wp.get_device().is_cuda:
+        # stream capture records the launches without running them; an even substep count leaves s0/s1 as they were
+        assert sub % 2 == 0
+        # The solver sizes its body-contact state from the model and grows it to contacts.soft_contact_max at the first
+        # step. A larger soft_contact_max (the deep push's extra contacts) made that growth happen inside the capture,
+        # which a conditional graph refuses ("memory allocation"): grow it here first.
+        if (hasattr(solver, '_init_body_particle_contact_state') and contacts.soft_contact_max > 0
+                and solver.body_particle_contact_penalty_k.shape[0] < contacts.soft_contact_max):
+            solver._init_body_particle_contact_state(contacts.soft_contact_max)
+        graph = _capture_frame()
+    if graph is not None and os.environ.get('AC9_TEST_SPLIT_GRAPH'):
+        # test (claude 11/03): the same launches as 2*sub graphs (before / after solver.step), a slot after each step
+        def _split_capture():
+            out_ = []
+            for _ in range(sub):
+                for part in (_substep_a, _substep_b):
+                    with (LAYER_RECOVERY.capture() if LAYER_RECOVERY and part is _substep_a else wp.ScopedCapture()) as cap:
+                        part()
+                    out_.append(cap.graph)
+            return out_
+        SPLIT_GRAPHS = _split_capture()
+        SPLIT_GRAPHS_FREE = SPLIT_GRAPHS
+        if FREE is not None:
+            FREE['launch'] = True; SPLIT_GRAPHS_FREE = _split_capture(); FREE['launch'] = False
+    graph_free = graph                             # the substeps with the freeing kernels (see FREE['launch'])
+    if graph is not None and FREE is not None and not FREE['launch']:
+        FREE['launch'] = True
+        graph_free = _capture_frame()
+        FREE['launch'] = False
 
-if globals().get('_AC9_BUSY_END') is not None:
-    _AC9_BUSY_END()
-_trace('graph_end')
+    if globals().get('_AC9_BUSY_END') is not None:
+        _AC9_BUSY_END()
+    _trace('graph_end')
+
+
+# cfg 'quick_cloth' (Fast Preview): a sewn garment is moved by the quick engine (quick_cloth/live.py), the graphs above
+# are then made only once it hands a frame back
+QUICK = None
+if cfg.get('quick_cloth') and cfg.get('live') and wp.get_device().is_cuda:
+    from quick_cloth.live import Live as _QuickLive
+    QUICK = _QuickLive(globals())
+_GRAPHS_DUE = QUICK is not None and QUICK.look is not None
+if not _GRAPHS_DUE:
+    _make_graphs()
 frames = int(cfg['frames'])
 VEL_DAMP = float(cfg.get('vel_damp', 1.0))
 AIR_DAMP = float(cfg.get('air_damp', 1.0))
@@ -5284,6 +5472,34 @@ if FAST_LIVE and 'error' not in log:
         log['error']='AC9 Fast Live pre-step: '+str(_fast_error)
         log['checkpoint']={'status':'unavailable','reason':'Fast Live initialization failed'}
         res=res[:1];frames=0
+
+
+def _stop_seen(f):
+    """The add-on asked to stop: it is told so, and Live keeps its state."""
+    _trace('stop_detected', frame=f)
+    # tells the add-on the stop was read (stop_control.PendingStop): the frames and checkpoint written from here
+    # may take longer than the wait it gives a solver stuck inside a frame
+    try:
+        open(os.path.join(out, 'stop_seen'), 'w').close()
+    except OSError:
+        pass
+    # cfg 'live' (Live, user 2026-10-07: runs until stopped): the stop is its normal end
+    log['stopped_at'] = f
+    if cfg.get('live'):
+        _trace('checkpoint_begin', frame=f)
+        try:
+            from live_checkpoint import save as _save_live_checkpoint
+            _checkpoint_path = cfg.get('checkpoint_out') or os.path.join(out, 'live_checkpoint.npz')
+            _save_live_checkpoint(_checkpoint_path, globals(), f)
+            log['checkpoint'] = {'status': 'saved', 'frame': f, 'path': _checkpoint_path}
+        except Exception as _checkpoint_error:
+            # A failed checkpoint never discards the visible stopped result.
+            log['checkpoint'] = {'status': 'unavailable', 'reason': str(_checkpoint_error)}
+    else:
+        log['error'] = f'stopped at frame {f}'
+    _trace('checkpoint_end', status=log.get('checkpoint', {}).get('status'))
+
+
 # [frame, mm]: springs (default) the held centroid's distance to the target at the frame's start; rigid the distance
 # left after the frame's move; [frame, 'released']
 log['grab'] = []
@@ -5315,6 +5531,17 @@ for f in range(_RESUME_FRAME + 1, frames + 1):
         # stiffened pull back to the pattern was already in it (the test T-shirt's sleeve x20: its shortest 10 % of
         # edges 3 % shorter)
         _hold_update(f)
+    if QUICK is not None:
+        _quick = QUICK.frame(f)
+        if _quick == 'stop':
+            _stop_seen(f)
+            res = res[:f + 1]
+            break
+        if _quick:
+            continue
+        if _GRAPHS_DUE:
+            _GRAPHS_DUE = False
+            _make_graphs()
     if RAMP and model.spring_count and f <= RAMP + 1:
         _t = min(1.0, (f - 1) / RAMP)
         RL = L0s * ((1.0 - _t) ** 2 if RAMP_SHAPE == 'ease_out' else 1.0 - _t); upd = True
@@ -6219,28 +6446,7 @@ for f in range(_RESUME_FRAME + 1, frames + 1):
         except OSError:
             pass
     if os.path.exists(os.path.join(out, 'stop')):
-        _trace('stop_detected', frame=f)
-        # tells the add-on the stop was read (stop_control.PendingStop): the frames and checkpoint written from here
-        # may take longer than the wait it gives a solver stuck inside a frame
-        try:
-            open(os.path.join(out, 'stop_seen'), 'w').close()
-        except OSError:
-            pass
-        # cfg 'live' (Live, user 2026-10-07: runs until stopped): the stop is its normal end
-        log['stopped_at'] = f
-        if cfg.get('live'):
-            _trace('checkpoint_begin', frame=f)
-            try:
-                from live_checkpoint import save as _save_live_checkpoint
-                _checkpoint_path = cfg.get('checkpoint_out') or os.path.join(out, 'live_checkpoint.npz')
-                _save_live_checkpoint(_checkpoint_path, globals(), f)
-                log['checkpoint'] = {'status': 'saved', 'frame': f, 'path': _checkpoint_path}
-            except Exception as _checkpoint_error:
-                # A failed checkpoint never discards the visible stopped result.
-                log['checkpoint'] = {'status': 'unavailable', 'reason': str(_checkpoint_error)}
-        else:
-            log['error'] = f'stopped at frame {f}'
-        _trace('checkpoint_end', status=log.get('checkpoint', {}).get('status'))
+        _stop_seen(f)
         res = res[:f + 1]
         break
     if GUARD and (f == 1 or f % G_EVERY == 0):
@@ -6326,6 +6532,8 @@ for f in range(_RESUME_FRAME + 1, frames + 1):
             res = res[:f + 1]
             break
 log['t_total'] = round(time.perf_counter() - t_all, 3)
+if QUICK is not None:
+    QUICK.close()
 if FAST_LIVE and '_FAST_RUNTIME' in globals():
     try:
         log['fast_live']['diagnostics'] = _FAST_RUNTIME.flush()

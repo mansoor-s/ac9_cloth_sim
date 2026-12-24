@@ -16,7 +16,7 @@ tags = ["Physics", "Modeling"]
 
 # windows-x64 only: the solver needs NVIDIA Warp (CUDA). The wheels are not in the repository (warp-lang is about
 # 150 MB); .github/workflows/release.yml downloads these exact files from PyPI, checks their sha256 and builds.
-platforms = ["windows-x64"]
+platforms = ["windows-x64", "linux-x64"]
 wheels = [
   "./wheels/newton-1.6.0-py3-none-any.whl",
   "./wheels/warp_lang-1.17.0-py3-none-win_amd64.whl",

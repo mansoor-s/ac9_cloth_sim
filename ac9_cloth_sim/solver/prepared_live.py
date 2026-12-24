@@ -44,8 +44,17 @@ def write(path, data):
 def environment_id(environment):
     values = {k: v for k, v in environment.items()
               if k.startswith(('NEWTON_', 'WP_', 'AC9_TEST_'))
-              or k in ('AC9_DRESS', 'AC9_START_CHECK_ALLOW')}
+              or k in ('AC9_DRESS', 'AC9_START_CHECK_ALLOW', 'AC9_REQUIRE_HIP')}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode('utf8')).hexdigest()
+
+
+def interpreter_path(path):
+    # POSIX virtualenvs select site-packages from the invoked bin directory.
+    # Following the final python symlink would launch the base interpreter.
+    executable = Path(path)
+    if os.name == 'posix' and (executable.parent.parent / 'pyvenv.cfg').is_file():
+        return str(executable.parent.resolve() / executable.name)
+    return str(executable.resolve())
 
 
 def same_interpreter(path, canonical):
@@ -56,7 +65,7 @@ def same_interpreter(path, canonical):
     dependency and environment authorization are independent and unchanged.
     """
     if os.path.normcase(os.path.abspath(path))==os.path.normcase(canonical):return True
-    return str(Path(path).resolve())==canonical
+    return interpreter_path(path)==canonical
 
 
 def dependency_manifest():

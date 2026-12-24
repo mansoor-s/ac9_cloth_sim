@@ -30,6 +30,7 @@ from mathutils.geometry import tessellate_polygon
 from . import overlay
 from . import pattern_view as PV
 from . import placed_view as PLV
+from . import redraw
 from . import store
 from . import view_visibility as VV
 from .core import spec as S
@@ -316,10 +317,8 @@ def _garment_topo(ob, job):
     """Per piece name: its triangles (t x 3 vertex ids) and its rim loops, from the face attribute ac9_piece."""
     me = ob.data
     names_json = ob.get('ac9_piece_names', '[]')
-    owner = (job, int(ob.session_uid), int(me.session_uid), len(me.vertices), len(me.polygons), len(me.loops),
-             names_json, overlay.epoch(ob), overlay.epoch(me), overlay._generation[0])
-    watched = overlay.watching()
-    if watched and _topo.get('owner') == owner and _topo['key'] is not None:
+    owner = (job, names_json, overlay.surface(ob, _topo.get('ngons', False)))
+    if overlay.watching() and _topo.get('owner') == owner and _topo['key'] is not None:
         return _topo['pieces']
     names = json.loads(names_json)
     pa = me.attributes.get('ac9_piece')
@@ -332,7 +331,10 @@ def _garment_topo(ob, job):
         pa.data.foreach_get('value', fpc)
     # Connectivity, ownership, and n-gon triangulation may change without changing any counts.
     coordinates = None
-    if (sizes > 3).any():
+    ngons = bool((sizes > 3).any())
+    owner = (job, names_json, overlay.surface(ob, ngons))
+    _topo['ngons'] = ngons
+    if ngons:
         co = np.empty(len(me.vertices) * 3, np.float32)
         me.vertices.foreach_get('co', co)
         coordinates = co.tobytes()
@@ -361,6 +363,7 @@ def _garment_topo(ob, job):
     return pieces
 
 
+@redraw.once
 def _garment_co(context, ob, job):
     """World positions of the garment's vertices at the frame shown (evaluated: the result's frames)."""
     # pieces Reset and hidden on the frozen garment (a Mask): its own vertices, indexed as the pieces are
@@ -537,6 +540,7 @@ def _draw_lines(sh, lines, kind, width, rv3d, alpha=1.0):
         b.draw(sh)
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)

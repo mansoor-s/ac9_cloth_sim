@@ -195,6 +195,11 @@ def draw_run(layout, context, status=True):
     sub = row.row(align=True)
     sub.ui_units_x = 4.5                 # the button takes the rest; "Gravity" whole at the default width
     sub.prop(p, "live_gravity", text="Gravity", icon=live_icon(L))
+    row = col.row(align=True)
+    row.enabled = not L                 # read when a run starts
+    row.prop(p, "fast_preview")
+    col.prop(p, "grab_radius_len", icon=live_icon(L))
+    col.prop(p, "pull_lower_pins", icon=live_icon(L))
     if L:
         if D.AC9_OT_SimDress.held_pieces():
             # Freeze Garment While Sewing: the garment tinted as Freeze until the re-placed piece is sewn on
@@ -394,7 +399,7 @@ def draw_run_status(layout, context, spec):
         # an NVIDIA driver missing or older than the bundled CUDA: said while the run prepares (the press's warning in
         # the status bar is soon replaced); read once a session, no cost in the draw (core/driver_check.py)
         from .core import driver_check
-        dw = driver_check.warning()
+        dw = driver_check.bundled_warning()
         if dw is not None:
             col = layout.column(align=True)
             col.alert = True

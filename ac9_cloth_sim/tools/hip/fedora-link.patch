@@ -1,0 +1,12 @@
+diff --git a/warp/_src/build_dll.py b/warp/_src/build_dll.py
+index 5b7ee25..a085651 100644
+--- a/warp/_src/build_dll.py
++++ b/warp/_src/build_dll.py
+@@ -1073,6 +1073,6 @@ def build_dll_for_arch(
+             # C++ hosts even on distros that flip the default to -z now via RELRO.
+             opt_undefined = "-Wl,-z,lazy"
+             opt_exclude_libs = "-Wl,--exclude-libs,ALL"
+-            opt_static_runtime = f"-static-libstdc++ -static-libgcc -Wl,--version-script={native_dir}/warp.map"
++            opt_static_runtime = f"-Wl,--version-script={native_dir}/warp.map"
+
+         sanitize_ld = f" -fsanitize={args.sanitize}" if args.sanitize else ""

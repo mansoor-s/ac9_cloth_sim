@@ -7,6 +7,7 @@ rewrites visibility, parses a spec Text, or stores an Area/Space pointer.
 """
 from . import pattern_view as PV
 from . import garment_owner
+from . import redraw
 
 
 def _space(context):
@@ -14,6 +15,7 @@ def _space(context):
     return space if space is not None and getattr(space, 'type', None) == 'VIEW_3D' else None
 
 
+@redraw.once
 def _in_scene(context, obj):
     if obj is None:
         return False
@@ -24,6 +26,7 @@ def _in_scene(context, obj):
         return False
 
 
+@redraw.once
 def object_allowed(context, obj, include_state_hidden=False):
     """Whether an existing owner belongs to this viewport.
 
@@ -61,6 +64,7 @@ def object_allowed(context, obj, include_state_hidden=False):
         return False
 
 
+@redraw.once
 def pattern_names(context, spec=None):
     """Visible flat-piece owners; a user's H/collection hide remains effective."""
     names = None if spec is None else {pc['name'] for pc in spec.get('pieces', ())}
@@ -82,6 +86,7 @@ def _collection_path_visible(context, obj):
     return visit(layer.layer_collection, True)
 
 
+@redraw.once
 def object_decoration_allowed(context, obj):
     """Keep DS-hidden rims, but honor user object and collection visibility."""
     if not _in_scene(context, obj):
@@ -93,6 +98,7 @@ def object_decoration_allowed(context, obj):
     return object_allowed(context, obj, include_state_hidden=True)
 
 
+@redraw.once
 def world_names(context, spec, display=None):
     """Logical 3D pieces allowed by their result, placed, or proxy owner."""
     if not spec:
@@ -116,6 +122,7 @@ def world_names(context, spec, display=None):
                          state['source'] == 'proxy' and proxy_visible))
 
 
+@redraw.once
 def allows_pattern(context):
     """Whether flat-pattern decorations belong here, even if pieces were deleted."""
     if _space(context) is None:
@@ -129,6 +136,7 @@ def allows_pattern(context):
     return not owners or any(object_decoration_allowed(context, obj) for obj in owners)
 
 
+@redraw.once
 def allows_world(context, spec=None):
     """Whether known body/result/placed owners belong to this viewport.
 

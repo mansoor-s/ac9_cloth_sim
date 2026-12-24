@@ -22,6 +22,18 @@ from . import guide_kind as GK
 from . import roles as RO
 from . import spec as S
 
+# Fast Preview: the quick engine (solver/quick_cloth) moves a garment whose seams are closed. What it leaves to the full
+# solver goes on with fewer iterations, not fewer substeps: a grab's spring is held to 1 x m / dt^2, so with 4 substeps
+# the held cloth moved a third as far a frame and pulling was no faster.
+PREVIEW_ITERATIONS = 5
+
+
+def fast_preview(cfg):
+    """A Live stage's config with Fast Preview on (a copy)."""
+    return dict(cfg, quick_cloth=True, iterations=min(PREVIEW_ITERATIONS, int(cfg.get('iterations', PREVIEW_ITERATIONS))),
+                live_every=1)
+
+
 BASE = {"fps": 60, "substeps": 10, "density": 0.14, "tri_ke": 3000.0, "tri_ka": 3000.0, "tri_kd": 0.001,
         "edge_ke": 1.0, "edge_kd": 0.0001, "stitch_kd": 0.0, "particle_radius": 0.0015, "body_gap": 0.002,
         "filter_rings": 2, "rest_from_flat": True, "internal_filter_rings": 0,

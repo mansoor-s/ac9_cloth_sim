@@ -104,6 +104,7 @@ from . import prepare_build as _prepare_build
 from . import undo_guard as _undo_guard
 from . import latency_trace as _latency_trace
 from . import notice as _notice
+from . import redraw as _redraw
 from . import build_ahead as _build_ahead
 from .core import spec as _spec                     # noqa: E402
 from .core import piece_table as _piece_table       # noqa: E402
@@ -305,6 +306,7 @@ def register():
     _selection.register()
     _garment_mark.register()          # last: its dot is drawn over the pieces' tints and the seams
     _say.register()                   # the upper-left lines (next step, caution) over everything
+    _redraw.register()                # after every drawing
     _latency_trace.register()
 
 
@@ -317,6 +319,7 @@ def unregister():
     from . import icons as _icons      # the icons read for the sidebar and headings
     _icons.unregister()
     _place_targets.unregister()
+    _redraw.unregister()
     _say.unregister()
     _selection.unregister()
     _live_key.unregister()

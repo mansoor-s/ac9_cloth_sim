@@ -7,6 +7,7 @@ where it is convenient; the overlay and the seam tools follow it.
 Disabled pieces are shown as wire.
 """
 from . import messages as MSG
+from . import redraw
 import bpy
 import numpy as np
 from collections import Counter
@@ -67,6 +68,7 @@ def _in_scene(context, coll):
     return False
 
 
+@redraw.once
 def _groups(context=None):
     """Enumerate before resolving: copying a Blender object also copies its piece ID."""
     coll = bpy.data.collections.get(COLL_NAME)
@@ -82,6 +84,7 @@ def _groups(context=None):
     return groups
 
 
+@redraw.once
 def piece_objects():
     """Only unambiguous mesh representatives. Never choose a duplicate by collection order."""
     props = getattr(bpy.context.scene, 'ac9_cloth_sim', None)
@@ -106,6 +109,7 @@ def require_piece_ids(spec):
         raise MSG.error(PatternIntegrityError, "Duplicate pattern IDs in document: {0}", ', '.join(repeated))
 
 
+@redraw.once
 def integrity(context, spec):
     """Read-only, identity-only check. Hidden/Off pieces count; no vertices or JSON are read here.
 

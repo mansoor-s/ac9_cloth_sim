@@ -20,7 +20,7 @@
 - **押せない理由**（種類）: ボタンがグレーのとき、ツールチップの下に Blender が「無効: 〈理由〉」と足して出す文（`poll_message_set`）。
   「無効:」は Blender 自身の文で表の外。どのボタンが理由を出す／出さないかは末尾の「部品の一覧」の列「押せない理由」。
 
-全 2599 行・訳あり 2598・未訳 1・印あり 2129（引き継ぎ 1910・新規 107・英語変更 10・訳変更 25・場所変更 141）・確認済み 563・検査の外 430・最後に変わった版が未公開 669
+全 2608 行・訳あり 2607・未訳 1・印あり 2139（引き継ぎ 1910・新規 116・英語変更 10・訳変更 25・場所変更 143）・確認済み 562・検査の外 431・最後に変わった版が未公開 9
 
 | 印 | 機能 | 種類 | 英語 | 日本語 | 使う場所 | 初めて見た日 | 最後に変わった日 | 初めて出た版 | 最後に変わった版 | 確認日 | 前の英語 | メモ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -809,6 +809,7 @@
 | 引き継ぎ | dress.py | 報告 | Nothing to go on from: this garment has no finished result | 続ける元がありません: この服には完了した結果がありません | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 |  | dress.py | ツールチップ | On: every frame from the start of a Simulate run until you stop it stays on the timeline to play back (the longer it runs, the more disk it takes). Off: only the shape when it stops is kept. A run that fails keeps its frames either way, to show where it went wrong. For this computer, not per file | オン: シミュレートを始めてから止めるまでの全フレームをタイムラインに残し、再生できます（長く回すほどディスクを使います）。オフ: 止めたときの形だけを残します。失敗したシミュレーションは、どこで崩れたかを見るため、どちらでもフレームを残します。ファイルごとではなく、このパソコンの設定です | dress.py | 2026-12-01 | 2026-12-10 | 0.6.0 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
 | 引き継ぎ | dress.py | ボタン名 | Open Timing Logs | 計測ログを開く | AC9_OT_OpenLatencyLogs | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
+| 新規 | dress.py | ツールチップ | Path to the Python executable in the environment with Newton and Warp (CUDA: upstream warp-lang; HIP: AMD Warp). Empty: the checkout's .venv/cuda or .venv/hip | Newton と Warp が入った環境の Python 実行ファイルのパス（CUDA: 本家の warp-lang、HIP: AMD Warp）。空: チェックアウトの .venv/cuda か .venv/hip | dress.py | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 |  | dress.py | 押せない理由 / 画面の文 | Pieces on the body's guides need the body and its guides (Body) | ボディのガイドに置いたピースには、ボディとそのガイドが要ります（ボディ） | dress.py | 2026-12-10 | 2026-12-10 | 0.7.0 | 0.7.0 | 2026-12-10 |  |  |
 | 引き継ぎ | dress.py | 報告 | prepared in {0} s ({1}, {2} verts) | 準備 {0} 秒（{1}、頂点 {2}） | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | dress.py | 報告 | Prepared; display refresh failed: {0} | 準備はできました。表示の更新に失敗しました: {0} | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
@@ -818,7 +819,7 @@
 | 引き継ぎ | dress.py | ツールチップ | python.exe of an environment with newton and warp-lang (development setup; empty: the release's bundled ones in Blender's own Python) | newton と warp-lang が入った環境の python.exe（開発用の設定。空欄: Blender 自身の Python に同梱された配布版を使用） | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | dress.py | ツールチップ | Record local operation durations, stalls, 3D clicks and solver steps for troubleshooting; no automatic upload. Logs older than 7 days are deleted | 調査用に処理時間・応答停止・3D のクリック・ソルバーの計算経過をこの PC に記録します。自動送信はしません。7 日を過ぎたログは削除します | dress.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
 |  | dress.py | 画面の文 | Run anomaly candidate: stage {0}, frame {1}: {2} {3} | シミュレーション中の異常候補: 段階{0}、フレーム{1}: {2} {3} | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
-|  | dress.py | 実行時の文 | Run anomaly recording: off | シミュレーション中の異常の記録: オフ | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
+| 場所変更 | dress.py | 実行時の文 | Run anomaly recording: off | シミュレーション中の異常の記録: オフ | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 |  |  | 日本語の総点検（12/10） |
 | 引き継ぎ | dress.py | 報告 | Saved simulation state resumed | 保存したシミュレーションの状態から再開しました | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 | 引き継ぎ | dress.py | 選択肢 | Sculpt | スカルプト | AC9_OT_SimEditFrame.mode | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 |  | dress.py | 報告 | Seam fold on {0}: takes effect at the next run (this run began without it) | 縫い目 {0} の折り: 次のシミュレーションから効きます（今回のシミュレーションは折らずに始めたため） | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
@@ -877,6 +878,7 @@
 | 引き継ぎ | dress.py | 報告 | {0} object(s) {1} collision objects for Simulate | {0} 個のオブジェクトを、シミュレートのコリジョンとして{1} | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | dress.py | 報告 | {0} old run(s) deleted, {1:.0f} MB freed | 古い結果を {0} 件消し、{1:.0f} MB 空けました | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 |  | dress.py | 報告 | {0}: frame {1} ({2:.0f} s). Ctrl+drag pulls the cloth (+Alt: through cloth, Ctrl+Shift: smooth), Esc or Stop keeps it | {0}: フレーム {1}（{2:.0f} 秒）。Ctrl+ドラッグで布を引けます（+Alt で布をすり抜け、Ctrl+Shift でならす）。Esc または停止で今の状態を残します | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
+| 新規 | dress.py | 報告 | {0}: frame {1} ({2:.0f} s). Ctrl+drag pulls the cloth (Ctrl+Shift: smooth), Esc or Stop keeps it | {0}: フレーム {1}（{2:.0f} 秒）。Ctrl+ドラッグで布を引けます（Ctrl+Shift でならす）。Esc または停止で今の状態を残します | dress.py | 2026-12-23 | 2026-12-23 | 未公開 | 未公開 |  |  |  |
 |  | dress.py | 報告 | {0}: its partners ({1}) are back where they were placed, its seams {2} apart; Part to Seam again if needed | {0}: 縫い合わせる相手（{1}）が調整した形に戻ったため、縫い目が {2} 離れています。必要なら、もう一度「縫い目へ寄せる」を押してください | dress.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
 | 引き継ぎ | dress.py | 報告 | {0}: its placed object's vertices were edited, not written | {0}: 置いたオブジェクトの頂点が編集されているため、書き込みませんでした | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | dress.py | 報告 | {0}: kept as it is (its pattern changed after Part to Seam) | {0}: 今の形のままにしました（縫い目へ寄せた後に型紙が変わったため） | dress.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
@@ -1413,6 +1415,8 @@
 | 新規 | pin_list.py | 画面の文 | Resting: Simulate leaves it out | 休み中: シミュレートで使いません | pin_list.py | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
 | 新規 | pin_list.py | ボタン名 | Use Pin | ピンを効かせる | AC9_OT_pin_toggle | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
 | 新規 | pin_list.py | ツールチップ | Use this pin in Simulate, or rest it: a resting pin keeps its paint and holds nothing | このピンをシミュレートで効かせるか、休ませます。休ませたピンは塗りを残したまま、何も留めません | AC9_OT_pin_toggle | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
+| 新規 | pin_list.py | ボタン名 | Hold in Place | その場に留める | AC9_OT_pin_hold | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
+| 新規 | pin_list.py | ツールチップ | Keep the cloth where this pin is. Off: the pin only moves the cloth, which falls again when you let go of it | このピンの場所に布を留めておきます。オフにすると、ピンは布を動かすだけになり、離すと布はまた落ちます | AC9_OT_pin_hold | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 新規 | pin_list.py | 画面の文 | {0} is not in the pattern | {0} が型紙にありません | pin_list.py | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
 | 新規 | pin_list.py | 画面の文 | {0} pin(s) | ピン {0} 本 | pin_list.py | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
 | 新規 | pin_list.py / pin_paint.py | ボタン名 | Remove All Pins | ピンを全部外す | AC9_OT_pin_clear / pin_list.py | 2026-12-15 | 2026-12-15 | 0.7.0 | 0.7.0 |  |  |  |
@@ -1683,6 +1687,7 @@
 | 引き継ぎ | properties.py | ツールチップ | Picked Buttons | 選んだボタン | Scene.ac9_button_sel | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 |  | properties.py | ツールチップ | Place on the inside of a guide, the cloth's face in (a lining); off: on the outside, the face out | ガイドの内側に、布の表を内向きにして置きます（裏地）。オフなら外側に、表を外向きにして置きます | properties.py | 2026-12-11 | 2026-12-11 | 0.7.0 | 0.7.0 | 2026-12-11 |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Placing | 置き方 | Scene.ac9_button_layout | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
+| 新規 | properties.py | ツールチップ | Radius of the cloth held by Ctrl+drag while Simulate runs (larger: follows the mouse better, moves a wider area) | シミュレート中に Ctrl+ドラッグでつかむ布の半径（大きいほどマウスによくついてきますが、広い範囲が動きます） | properties.py | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Radius of the smooth brush (Ctrl+Shift+drag while Simulate runs) | ならすブラシの半径（シミュレート中に Ctrl+Shift+ドラッグ） | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Record candidate piece drift and seam pulling or turning during simulation; see the run log | 実行中のピースの移動や縫い目の引き合い・裏返りの候補を記録します。実行ログで確認できます | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 |  | properties.py | ツールチップ | Red where the add-on found something wrong: left inside the body or through other cloth, a run's anomaly, cloth still moving at the end | アドオンが見つけた問題を赤で示します: ボディの中や他の布を通ったまま残った所、シミュレーションの異常、最後まで動いていた所 | properties.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
@@ -1690,6 +1695,7 @@
 | 新規 | properties.py | ツールチップ | Show the AC9 tools (pattern, seams, measuring tapes, 3D Placement) in the left toolbar | AC9 のツール（型紙・縫い目・採寸のテープ・3D 配置）を左のツールバーに表示します | properties.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Simulate pulls the cloth down by gravity (can be switched while it runs) | シミュレートで布に重力をかけます（走っている間も切り替えられます） | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 |  | properties.py | ツールチップ | Simulate with 2 substeps and a correction in each (a test feature). Static body only, with lower contact damping. Native remains the default | サブステップ 2 回、それぞれに補正を入れるシミュレート（試験中の機能）。動かないボディだけ、接触の減衰は低め。既定は Native のまま | properties.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
+| 新規 | properties.py | ツールチップ | Simulate with the quick engine, for shaping the cloth by hand: it moves as fast as real cloth. While seams are still being sewn the full solver runs. Turn it off and Simulate again for the final shape. Takes effect on the next Simulate | 高速エンジンでシミュレートします。布を手で整えるためのもので、本物の布と同じ速さで動きます。縫い合わせの途中は通常のソルバーが計算します。仕上げはオフにしてもう一度シミュレートしてください。次のシミュレートから効きます | properties.py | 2026-12-23 | 2026-12-23 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Snap | スナップ | WindowManager.ac9_pattern_snap | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Snap to Grid | グリッドにスナップ | WindowManager.ac9_grid_snap | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Stiffness and weight from the fabric's measured values (off: the older cloth settings) | 生地の実測値から硬さと重さを決めます（オフ: 従来の布の設定） | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
@@ -1712,6 +1718,7 @@
 | 引き継ぎ | properties.py | ツールチップ | Turns | 倒す側 | Scene.ac9_iline_fold_side / Scene.ac9_seam_fold_turn | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | When a piece is placed again on a garment already sewn, the garment stays still until the piece is sewn on. Pieces placed again and sewn to each other are not held. Off: the garment is pulled toward the piece and rises | 縫い終わった服にピースを置き直したとき、そのピースが縫い付くまで服を止めます。置き直したピースどうしが縫い合わさっているときは止めません。オフ: 服がピースの方へ引かれて持ち上がります | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 |  | properties.py | ツールチップ | Where the selected placed pieces are round their guide, in degrees (their height kept). Several selected move by as much. Their pairs follow | 選んだ配置済みのピースのガイドまわりの角度（°、高さはそのまま）。複数選ぶと同じ量だけ動きます。ペアも付いてきます | properties.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
+| 新規 | properties.py | ツールチップ | While a pin is moved in Simulate, the other pins come along as cloth does: those beside and below it once the cloth between them is tight, those further off later and less. Off: every other pin stays where it is | シミュレート中にピンを動かすと、ほかのピンも布のようについてきます。横と下のピンは間の布が張ったところで動き、離れたピンほど遅れて少しだけ動きます。オフ: ほかのピンは動きません | properties.py | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | properties.py | ツールチップ | Your own button: the mesh picked (eyedropper or name) becomes a style, drawn as it is: its origin at the middle of its back, +Z out of the cloth, in meters | 自前のボタン: 選んだメッシュ（スポイトか名前）を種類にします。そのまま描きます（原点は裏の中央、+Z が布の外向き、単位はメートル） | properties.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py / shape_tool.py | ツールチップ | Snap to corners, notches, edges and lines while drawing on the pattern (hold Ctrl to draw without) | 型紙に描くとき、角・合印・辺・線にスナップします（Ctrl を押している間はスナップなし） | WindowManager.ac9_pattern_snap / shape_tool.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | properties.py / shape_tool.py | ツールチップ | Snap to the pattern grid too | 型紙のグリッドにもスナップします | WindowManager.ac9_grid_snap / shape_tool.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
@@ -1879,8 +1886,10 @@
 | 引き継ぎ | tool_tab.py | ボタン名 | Edit... | 編集… | AC9_PT_ToolFabric / AC9_PT_ToolInterlining / tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | 実行時の文 | Ends | 両端 | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | 実行時の文 | Fabric & Material | 生地とマテリアル | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
+| 新規 | tool_tab.py | 項目名 | Fast Preview | 高速プレビュー | AC9_PT_ToolRun | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | tool_tab.py | 項目名 | Freeze Garment While Sewing | 縫い付ける間、衣服をフリーズ | AC9_PT_ToolRun | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | Give it to pieces in AC9 Piece > Interlining | ピースへは AC9 ピース > 芯地 で付けます | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
+| 新規 | tool_tab.py | 項目名 | Grab Radius | つかむ半径 | AC9_PT_ToolRun | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | id: {0} | ID: {0} | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | パネル名 | Lengths & Notches | 長さと合印 | AC9_PT_ToolSeamWalk | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | Linked | 連動中 | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
@@ -1906,6 +1915,7 @@
 | 引き継ぎ | tool_tab.py | 画面の文 | Pieces: the rest ({0}) | ピース: 残り（{0}） | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | Placed | 配置済み | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | Placed object: {0} | 置いたオブジェクト: {0} | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
+| 新規 | tool_tab.py | 項目名 | Pull Other Pins | ほかのピンも引く | AC9_PT_ToolRun | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ | tool_tab.py | 画面の文 | Reference piece | 参照中のピース | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.6.0 |  |  |  |
 |  | tool_tab.py | 画面の文 | Resolve saved shape | 保存した形を選び直す | tool_tab.py | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
 | 引き継ぎ | tool_tab.py | 実行時の文 | Result | 結果 | tool_tab.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
@@ -2116,7 +2126,7 @@
 | 引き継ぎ | ui.py | 実行時の文 | rotate what is picked about its middle (type degrees, Shift: 15 deg) | 選んだ物を真ん中で回転（角度を入力、Shift: 15°） | ui.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | ui.py | 画面の文 | Round: {0} | 回る側: {0} | ui.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | ui.py | 画面の文 | Same lines as {0} | {0} と同じ線 | ui.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
-| 引き継ぎ | ui.py | 実行時の文 | Saved Runs: measuring | 保存データ: 計測中 | ui.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
+| 引き継ぎ・場所変更 | ui.py | 実行時の文 | Saved Runs: measuring | 保存データ: 計測中 | ui.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
 | 引き継ぎ | ui.py | 実行時の文 | Saved Runs: {0:.0f} MB | 保存データ: {0:.0f} MB | ui.py | 2026-12-01 | 2026-12-01 | 0.6.0 | 0.6.0 |  |  |  |
 | 引き継ぎ | ui.py | 実行時の文 | scale what is picked about its middle (X/Y: one direction, type a factor) | 選んだ物を真ん中で拡大縮小（X/Y: 一方向、倍率を入力） | ui.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ | ui.py | 実行時の文 | select a piece or an internal line (Shift adds) | ピースか内部線を選ぶ（Shift で追加） | ui.py | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
@@ -2337,6 +2347,7 @@
 | 引き継ぎ・検査の外 | （不明） | 不明（検査で通らない） | Goes once round, its two ends meeting (a rib, a waistband) | 1 周して両端が突き合わせになります（リブ・腰帯など） | （場所不明） | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 検査の外 | （不明） | 不明（検査で通らない） | Goes round, its left end (on the pattern) over the right by the overlap | 1 周して、型紙の左端が右端の上に「重なり」の幅だけ重なります | （場所不明） | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
 | 検査の外 | （不明） | 不明（検査で通らない） | Goes round, its right end (on the pattern) over the left by the overlap | 1 周して、型紙の右端が左端の上に「重なり」の幅だけ重なります | （場所不明） | 2026-12-01 | 2026-12-10 | 0.5.0 以前 | 0.7.0 | 2026-12-10 |  | 日本語の総点検（12/10） |
+| 新規・検査の外 | （不明） | 不明（検査で通らない） | Grab Radius (mm) | つかむ半径 (mm) | （場所不明） | 2026-12-22 | 2026-12-22 | 未公開 | 未公開 |  |  |  |
 | 引き継ぎ・検査の外 | （不明） | 不明（検査で通らない） | grain lines | 地の目線 | （場所不明） | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 引き継ぎ・検査の外 | （不明） | 不明（検査で通らない） | Half inward, half outward | 半分内側、半分外側 | （場所不明） | 2026-12-01 | 2026-12-01 | 0.5.0 以前 | 0.5.0 以前 |  |  |  |
 | 新規・検査の外 | （不明） | 不明（検査で通らない） | Hatch the back of the pieces in 3D in black and white, whatever the fabric's color | 3D でピースの裏に白黒の斜線を引きます。生地の色にかかわらず見分けられます | （場所不明） | 2026-12-11 | 2026-12-11 | 0.7.0 | 0.7.0 |  |  |  |
@@ -2842,6 +2853,7 @@
 | ボタン | AC9_OT_pin_new | New Pin → 新しいピン | Add an empty pin and choose it (while painting, the brush pa… → 空のピンを足して選びます（塗っている間は、すぐそのピンを塗れます） | 理由 1: Stop the Simulate first → 先にシミュレートを止めてください | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_list.py | 新規 |  |
 | ボタン | AC9_OT_pin_remove | Remove Pin → このピンを外す | Remove this pin and its paint (Ctrl+Z brings it back) → このピンを塗りごと外します（Ctrl+Z で戻せます） | 理由 1: Stop the Simulate first → 先にシミュレートを止めてください | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_list.py | 新規 |  |
 | ボタン | AC9_OT_pin_select | Choose Pin → ピンを選ぶ | ［内部用：ツールチップは出ない］ | ［内部用］ | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_list.py | 新規 |  |
+| ボタン | AC9_OT_pin_hold | Hold in Place → その場に留める | Keep the cloth where this pin is. Off: the pin only moves th… → このピンの場所に布を留めておきます。オフにすると、ピンは布を動かすだけになり、離すと布はまた落ちます | poll あり・理由なし | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_list.py | 新規 |  |
 | ボタン | AC9_OT_pin_toggle | Use Pin → ピンを効かせる | Use this pin in Simulate, or rest it: a resting pin keeps it… → このピンをシミュレートで効かせるか、休ませます。休ませたピンは塗りを残したまま、何も留めません | poll あり・理由なし | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_list.py | 新規 |  |
 | ボタン | AC9_OT_pin_brush | Pin Brush → ピンの筆 | ［内部用：ツールチップは出ない］ | ［内部用］ | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_paint.py | 新規 |  |
 | ボタン | AC9_OT_pin_clear | Remove All Pins → ピンを全部外す | Remove all the painted pins → 塗ったピンを全部外します | 理由 1: Stop the Simulate first → 先にシミュレートを止めてください | （見本の描画では出ない：キー・ツールの中・状態で出る所など） | pin_paint.py | 新規・英語変更 |  |

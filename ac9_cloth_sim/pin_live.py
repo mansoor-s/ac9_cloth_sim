@@ -7,11 +7,15 @@ follows on a short way and the rest of the move is dropped (the solver's "releas
 faint outline, yellow and dashed while the cloth cannot reach it (a share of the pin's points held on the solver's
 leash). A right click, Esc or the window left while a drag goes put the pin back where it was before the press and
 the Live goes on (as G / R, owner 12/15); a left press that comes while it goes (the release was missed) lets it go
-where it is. On a selected pin a press on the pin wins over a handle's ring (the rings lie over it), not over an
-arrow or the center. Errors here turn the pins off for the run, never stop the Live.
+where it is. A pin that does not hold (Hold in Place off) only moves the cloth: it holds while it is in hand, its moves
+counted from where the cloth was when it was taken; let go or put back, the cloth falls with it. On a selected pin a
+press on the pin wins over a handle's ring (the rings lie over it), not over an arrow or the center. Errors here turn
+the pins off for the run, never stop the Live.
 
 Files (the stage's control folder, the solver reads them at the head of a frame, newton_vbd _pin_move_frame):
-pin_move.json {"seq", "moves": {id: {pivot, quat, move}}, "release": [id]} written here;
+pin_move.json {"seq", "moves": {id: {pivot, quat, move}}, "release": [id], "rest": [id], "along": n, "over": true} written
+here ("along": the number of the drag that takes the other pins along, Pull Other Pins; "over": it has ended; "free":
+[id] the pins that only move the cloth; "hand": {id: n} those of them in hand, taken for the n-th time);
 pin_state.json {"frame", "seq", "pins": {id: {pivot, quat, move, arrived, leashed}}} written by the solver.
 Design DESIGN_pin_live_move_2026-12-13 §3, the user's answers DECISIONS cloth-sim-pins-live-move-2026-12-13 (12/14).
 """
@@ -22,15 +26,16 @@ import time
 
 import bpy
 import numpy as np
+from . import redraw
+from .core import mesh_points
 from .core import result_names as _RN
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 MOVE_PX = 4            # a press that moves less than this is a select
 PICK_W = 0.1           # a pin's weight below this at the pressed triangle is not the pin
-BVH_AGE = 0.2          # s: the shown mesh follows the solver, the ray's BVH is rebuilt this often
 HOVER_EVERY = 0.05     # s between hover ray casts
 RESEND_S = 0.5         # s: a let go the solver has not answered is written again
+TICK_S = 0.05          # s between two looks at the solver's answer
 DASH_ON, DASH_OFF = 0.2, 0.1   # share of a pin's points on the leash: dashed from the first, back to plain below the
                                # second (a few points the rigid target cannot fit on a round body are no pull).
                                # Starting values, the user decides them in the trial (Fable 12/14 must 4)
@@ -73,33 +78,25 @@ def _state(op):
         u, c = np.unique(e, axis=0, return_counts=True)
         edges.append(u[c == 1])
         tris.append(t)
+    # the points drawn (the outlines' and the areas'), and each pin's lines and triangles among them
+    at = np.unique(np.concatenate([a.ravel() for a in edges + tris]))
+    drawn = [(np.searchsorted(at, e).ravel(), np.searchsorted(at, t).ravel()) for e, t in zip(edges, tris)]
     # the targets the run started with (the solver's X0): the job's start shape
     base = None
     try:
-        X = np.load(os.path.join(op.info['dir'], _RN.INDEX))['Xinit'].astype(np.float64)
+        idx = np.load(os.path.join(op.info['dir'], _RN.INDEX))
+        X = idx['Xinit'].astype(np.float64)
         base = X / 1000.0 if len(X) == nv else None
     except (OSError, KeyError, ValueError):
         base = None
-    st.update(off=False, ids=[p['id'] for p in pins], W=W, T=T, edges=edges, tris=tris, base=base, ob=ob.name,
+    st.update(off=False, ids=[p['id'] for p in pins], W=W, T=T, edges=edges, at=at, drawn=drawn, base=base, ob=ob.name,
               move_file=op._control_file('pin_move.json'), state_file=op._control_file('pin_state.json'),
-              seq=0, pending=None, drag=None, sel=None, hover=None, bvh=None, hover_t=0.0, shown=None, state_mt=None,
+              seq=0, pending=None, drag=None, sel=None, hover=None, hover_t=0.0, shown=None, state_mt=None,
               state_seq=None, dashed=set(), release_due=set(),
-              rest={p['id'] for p in pins if p.get('rest')}, rec=None, asked={}, key=None, wait_seq=0)
+              rest={p['id'] for p in pins if p.get('rest')}, rec=None, asked={}, key=None, wait_seq=0,
+              drags=0, along=None, free={p['id'] for p in pins if p.get('free')}, hand={}, own={})
     _add_draw(st)
     return st
-
-
-def _bvh(op, st, context):
-    now = time.time()
-    if st['bvh'] is None or now - st['bvh'][1] > BVH_AGE:
-        me = op.ob.data
-        co = np.empty(len(me.vertices) * 3, np.float32)
-        me.vertices.foreach_get('co', co)
-        T = st['T']
-        seen = op._seen_faces(context, me)            # pieces hidden in 3D are not picked (as the cloth's grab)
-        keep = np.arange(len(T)) if seen is None else np.nonzero(seen)[0]
-        st['bvh'] = (BVHTree.FromPolygons(co.reshape(-1, 3).tolist(), T[keep].tolist(), all_triangles=True), now, keep)
-    return st['bvh']
 
 
 def _pick(op, st, context, event):
@@ -113,13 +110,14 @@ def _pick(op, st, context, event):
     with context.temp_override(area=area, region=region):   # not a view the garment is not shown in (the pattern's)
         if not VV.object_allowed(context, op.ob):
             return None
-    bvh, _t, keep = _bvh(op, st, context)
+    from .dress import cloth_under
     mi = op.ob.matrix_world.inverted()
-    hit = bvh.ray_cast(mi @ region_2d_to_origin_3d(region, rv3d, xy),
-                       (mi.to_3x3() @ region_2d_to_vector_3d(region, rv3d, xy)).normalized())
-    if hit[0] is None or hit[2] is None:
+    # (pieces hidden in 3D are not picked, as the cloth's grab)
+    _co, T, hit = cloth_under(op.ob, mi @ region_2d_to_origin_3d(region, rv3d, xy),
+                              mi.to_3x3() @ region_2d_to_vector_3d(region, rv3d, xy), op._seen_faces(context, op.ob.data))
+    if hit is None:
         return None
-    t = st['T'][keep[hit[2]]]
+    t = T[hit[1]]
     w = st['W'][:, t].max(1)                          # each pin's weight at the triangle under the mouse
     for k, pid in enumerate(st['ids']):
         if pid in st.get('rest', ()):
@@ -163,9 +161,13 @@ def press(op, context, event):
             _redraw(context)
         return False
     k, p0, region, rv3d, area = got
+    if let_go(st):                                    # (none is in hand here, unless its end was missed)
+        _write(st, {})
     st['drag'] = {'k': k, 'p0': p0, 'region': region, 'rv3d': rv3d, 'xy0': (event.mouse_x, event.mouse_y),
                   'moved': False, 'start': None, 'last': None}
     _start(st)
+    if st.get('hand'):
+        _write(st, {})                                # held from the press on, not only once the mouse moves
     st['sel'] = k
     _redraw(context)
     return True
@@ -210,7 +212,10 @@ def release(op, context, event):
     if st is None or st.get('off') or st['drag'] is None:
         return False
     d, st['drag'] = st['drag'], None
-    if d['moved'] and d['last'] is not None:
+    over(st)
+    if let_go(st):
+        _write(st, {'moves': {st['ids'][d['k']]: d['last']}} if d['last'] is not None else {})
+    elif d['moved'] and d['last'] is not None:
         pid = st['ids'][d['k']]
         st['release_due'].add(pid)                    # carried in every write until the solver's state shows it read
         _write(st, {'moves': {pid: d['last']}})
@@ -237,7 +242,8 @@ def cancel(op, context):
     """The drag put back: the pin asked to where it was before the press; its Esc / right click release is the pin's."""
     st = op._pinlive
     d, st['drag'] = st['drag'], None
-    if d['moved'] and d['start'] is not None:
+    over(st)
+    if let_go(st) or d['moved'] and d['start'] is not None:
         _write(st, {'moves': {st['ids'][d['k']]: d['start']}})
     st['eat'] = {'ESC', 'RIGHTMOUSE'}
     _redraw(context)
@@ -276,6 +282,11 @@ def _guard(st, f):
         if st.get('key') is not None:
             st['key'] = None
             _status(bpy.context, None)
+        try:
+            if let_go(st):
+                _write(st, {})
+        except Exception:                             # noqa: BLE001
+            pass
         _remove_draw()
         print('AC9 pin_live: off,', type(exc).__name__, exc)
         return False
@@ -336,20 +347,71 @@ def _start(st):
     d = st['drag']
     if d['start'] is not None:
         return True
+    if st['ids'][d['k']] in st.get('free', ()):
+        d['start'] = {'pivot': [float(x) for x in d['p0']], 'quat': [1.0, 0.0, 0.0, 0.0], 'move': [0.0, 0.0, 0.0]}
+        along(st)
+        take(st, d['k'])
+        return True
     _read_state(st)
     if waiting(st):
         return False
     cur = _goal(st, d['k'])
     d['start'] = {'pivot': cur.get('pivot', d['p0'].tolist()), 'quat': cur.get('quat', [1.0, 0.0, 0.0, 0.0]),
                   'move': cur.get('move', [0.0, 0.0, 0.0])}
+    along(st)
     return True
 
 
-def tick(op):
-    """The modal's timer: write again what could not be written (the solver reading it), read the solver's state."""
+def take(st, k):
+    """Pin k, which only moves the cloth, is in hand from now (after along(st): numbered as that drag): what is asked
+    of it counts from where the cloth is now."""
+    st['hand'] = {st['ids'][k]: st['drags']}
+    st.setdefault('own', {})[k] = _cloth(st)
+    (st.get('moves_last') or {}).pop(st['ids'][k], None)
+
+
+def let_go(st):
+    """No pin that only moves the cloth is in hand any more (the solver hears it with the next ask, written again until it
+    has answered, as a drag's end). True when one was."""
+    hand, st['hand'] = st.get('hand'), {}
+    st['release_due'] |= set(hand or ())
+    for pid in hand or ():
+        (st.get('asked') or {}).pop(pid, None)
+    return bool(hand)
+
+
+def _cloth(st):
+    """The points the garment shows now, in the object's space."""
+    return mesh_points.read(bpy.data.objects[st['ob']].data).astype(np.float64)
+
+
+def base(st, k):
+    """The points pin k's moves count from: where the run started, or where the pin was taken in hand; None unknown."""
+    own = st.get('own') or {}
+    return own[k] if k in own else st.get('base')
+
+
+def along(st):
+    """A drag of a pin starts: its number, for the solver to have the other pins come along (Pull Other Pins)."""
+    props = getattr(bpy.context.scene, 'ac9_cloth_sim', None)
+    st['drags'] = st.get('drags', 0) + 1
+    st['along'] = {'along': st['drags']} if props is not None and props.pull_lower_pins else None
+
+
+def over(st):
+    """That drag has ended: said with the next ask."""
+    if st.get('along'):
+        st['along']['over'] = True
+
+
+def tick(op, between=False):
+    """The modal's timer: write again what could not be written (the solver reading it), read the solver's state.
+    between: one of a quick run's many events (dress._quick_tick), so not each one looks, and none fills in the Tool tab's
+    numbers (the whole window is drawn again for them)."""
     st = _guard_state(op)                             # read here first: the hover lights before any press
-    if st is None:
+    if st is None or between and time.monotonic() - st.get('tick_t', 0.0) < TICK_S:
         return
+    st['tick_t'] = time.monotonic()
 
     def run():
         from . import pin_gizmo as PG
@@ -362,30 +424,60 @@ def tick(op):
               and time.time() - st.get('write_t', 0.0) > RESEND_S):
             _write(st, {})                            # a let go not read yet (a coarse mtime, written over): again
         if _read_state(st) or st.get('sync_sel') != st['sel']:
-            st['sync_sel'] = st['sel']
-            PG.sync(st)                               # the Tool tab's numbers follow the solver
+            st['sync_sel'], st['sync_due'] = st['sel'], True
             _redraw(bpy.context)
+        if st.get('sync_due') and not between:
+            st['sync_due'] = False
+            PG.sync(st)                               # the Tool tab's numbers follow the solver
     _guard(st, run)
 
 
 def sync_rest(st, context):
-    """The list's use / rest checkboxes (the pins' record, an undo included) to the solver: the resting pins hold at
-    no stiffness, one switched on holds again where its target is (owner 12/15)."""
+    """The list's use / rest checkboxes and Hold in Place (the pins' record, an undo included) to the solver: the resting
+    pins hold at no stiffness, one switched on holds again where its target is (owner 12/15); one that is to hold in place
+    from now does so where the cloth is."""
     from . import pin_paint as PP
     t = PP.record_text(context)
     raw = t.get(PP.STORE_PROP) if t is not None else None
     if raw == st.get('rec'):
         return False
     st['rec'] = raw
-    rest = {p['id'] for p in PP.load(text=t) if not p.get('on', True)} & set(st['ids'])
-    if rest == st.get('rest', set()):
+    pins = PP.load(text=t)
+    rest = {p['id'] for p in pins if not p.get('on', True)} & set(st['ids'])
+    free = {p['id'] for p in pins if not p.get('hold', True)} & set(st['ids'])
+    if rest == st.get('rest', set()) and free == st.get('free', set()):
         return False
-    st['rest'] = rest
+    other = free ^ st.get('free', set())
+    st['rest'], st['free'] = rest, free
+    if other:
+        _change_hands(st, context, other)
     if st['sel'] is not None and st['ids'][st['sel']] in rest:
         st['sel'] = None                              # a resting pin is not held: not selected either
     _write(st, {})
+    if other - free:
+        st['wait_seq'] = st['seq']                    # the solver answers with where they hold: a drag starts from there
     _redraw(context)
     return True
+
+
+def _change_hands(st, context, pids):
+    """These pins are to hold in place from now, or no longer: what was going on with them ends, their moves count anew."""
+    ks = {st['ids'].index(p) for p in pids}
+    for what in ('drag', 'gz'):
+        if (st.get(what) or {}).get('k') in ks:
+            st[what] = None
+            over(st)
+    if st.get('key') is not None and st['key']['g']['k'] in ks:
+        st['key'] = None
+        over(st)
+        _status(context, None)
+    if set(st.get('hand') or ()) & pids:
+        let_go(st)
+    for k in ks:
+        (st.get('own') or {}).pop(k, None)
+    for p in pids:
+        for d in (st.get('asked'), st.get('moves_last')):
+            (d or {}).pop(p, None)
 
 
 def end(op):
@@ -417,7 +509,8 @@ def _write(st, payload):
         if payload.get('moves') or st['release_due']:
             st['wait_seq'] = st['seq']                # an ask the solver answers (a rest alone gets no answer)
         for pid, t in (payload.get('moves') or {}).items():
-            st.setdefault('asked', {})[pid] = (t, st['seq'])   # drawn at once, not after the solver's answer (B-1)
+            if pid not in st.get('free', ()) or pid in (st.get('hand') or ()):
+                st.setdefault('asked', {})[pid] = (t, st['seq'])   # drawn at once, not after the solver's answer (B-1)
         moves = dict(payload.get('moves') or {})
         if (st.get('moves_seq') or 0) > (st.get('state_seq') or 0):
             # the last moves not read yet (one file, read at a frame's head): carried, not written over by a rest
@@ -425,7 +518,9 @@ def _write(st, payload):
             moves = dict(st['moves_last'], **moves)
         if payload.get('moves'):
             st['moves_last'], st['moves_seq'] = moves, st['seq']
-        st['pending'] = dict(payload, seq=st['seq'], rest=sorted(st.get('rest') or ()))   # the resting pins in every ask
+        # the resting pins, those that only move the cloth and the drag going on in every ask
+        st['pending'] = dict(payload, seq=st['seq'], rest=sorted(st.get('rest') or ()), free=sorted(st.get('free') or ()),
+                             hand=dict(st.get('hand') or {}), **(st.get('along') or {}))
         if moves:
             st['pending']['moves'] = moves
         if st['release_due']:
@@ -441,9 +536,9 @@ def _write(st, payload):
 
 
 def _redraw(context):
-    for area in context.window.screen.areas if context.window else []:
-        if area.type in ('VIEW_3D', 'PROPERTIES'):
-            area.tag_redraw()
+    from .dress import redraw_views
+    if context.window:
+        redraw_views(context)                         # (the run's timer has the panels drawn again)
 
 
 # -- drawing ----------------------------------------------------------------------------------------------------------
@@ -460,13 +555,14 @@ def _qmat(q):
                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
 
 
-def _lines(P, E, dashed=False):
-    a, b = P[E[:, 0]], P[E[:, 1]]
-    if dashed:                                        # every edge drawn on its first half only
-        b = a + (b - a) * 0.5
-    return np.stack([a, b], 1).reshape(-1, 3)
+def _dashed(P):
+    """Every line drawn on its first half only."""
+    P = P.copy()
+    P[1::2] = (P[0::2] + P[1::2]) * 0.5
+    return P
 
 
+@redraw.drawing
 def _draw_view(st):
     try:
         import gpu
@@ -484,79 +580,69 @@ def _draw_view(st):
         if not OV.shows(getattr(bpy.context.scene, 'ac9_cloth_sim', None), 'show_pins'):
             return                                    # Overlays > Pins off (owner 12/15)
         from .pin_list import color as _color
+        if not st['ids']:
+            return
         mw = np.array(ob.matrix_world, np.float64)
         to_w = lambda P: P @ mw[:3, :3].T + mw[:3, 3]
-        sh = gpu.shader.from_builtin('UNIFORM_COLOR')
-        gpu.state.blend_set('ALPHA')
-        gpu.state.depth_test_set('NONE')
-        draws = []
-        me = ob.data
-        co = None
+        P = to_w(mesh_points.read(ob.data)[st['at']].astype(np.float64))
+        lines, areas = {}, []                         # per line width [(points, color)], the same for the areas
+        put = lambda w, pts, c: lines.setdefault(w, []).append((pts, c))
         # every pin always (where the pins are, before the mouse finds them; owner 12/15 "A"): faint, the one under
         # the mouse strong, the selected one (or the one dragged) white
-        if st['ids']:
-            co = np.empty(len(me.vertices) * 3, np.float32)
-            me.vertices.foreach_get('co', co)
-            co = co.reshape(-1, 3)
-            held = {k for k in (st['sel'], (st['drag'] or {}).get('k')) if k is not None}
-            fills = []
-            for k in range(len(st['ids'])):
-                E = st['edges'][k]
-                T = st['tris'][k]
-                P = np.zeros((len(co), 3))
-                vs = np.unique(np.concatenate([E.ravel(), T.ravel()]))
-                P[vs] = to_w(co[vs].astype(np.float64))
-                c = _color(st['ids'][k])
-                if st['ids'][k] in st.get('rest', ()):
-                    draws.append((_lines(P, E), (0.6, 0.6, 0.6, 0.5), 1.0))   # resting: holds nothing
-                    continue
-                # the area held, tinted in the pin's color (owner 12/15: the outline alone was still hard to see),
-                # the outline over it: each pin its own color (b5), the one under the mouse strong, the selected white
-                # a dark rim under every outline: the cloth is often white (owner 12/15: still hard to see)
-                if k in held:
-                    fills.append((P[T.ravel()], (*c, 0.55)))
-                    draws.append((_lines(P, E), (0.0, 0.0, 0.0, 0.7), 6.0))
-                    draws.append((_lines(P, E), (1.0, 1.0, 1.0, 1.0), 3.0))
-                elif k == st['hover']:
-                    fills.append((P[T.ravel()], (*c, 0.5)))
-                    draws.append((_lines(P, E), (0.0, 0.0, 0.0, 0.6), 5.5))
-                    draws.append((_lines(P, E), (*c, 1.0), 3.0))
-                else:
-                    fills.append((P[T.ravel()], (*c, 0.35)))
-                    draws.append((_lines(P, E), (0.0, 0.0, 0.0, 0.45), 4.5))
-                    draws.append((_lines(P, E), (*c, 0.95), 2.0))
-            for pts, col in fills:
-                if len(pts):
-                    b = batch_for_shader(sh, 'TRIS', {'pos': pts.astype(np.float32).tolist()})
-                    sh.uniform_float('color', col)
-                    b.draw(sh)
+        held = {k for k in (st['sel'], (st['drag'] or {}).get('k')) if k is not None}
+        for k, pid in enumerate(st['ids']):
+            E, T = st['drawn'][k]
+            c = _color(pid)
+            if pid in st.get('rest', ()):
+                put(1.0, P[E], (0.6, 0.6, 0.6, 0.5))      # resting: holds nothing
+                continue
+            # the area held, tinted in the pin's color (owner 12/15: the outline alone was still hard to see),
+            # the outline over it: each pin its own color (b5), the one under the mouse strong, the selected white
+            # a dark rim under every outline: the cloth is often white (owner 12/15: still hard to see)
+            if k in held:
+                fill, rim, line = 0.55, (6.0, 0.7), (3.0, (1.0, 1.0, 1.0, 1.0))
+            elif k == st['hover']:
+                fill, rim, line = 0.5, (5.5, 0.6), (3.0, (*c, 1.0))
+            else:
+                fill, rim, line = 0.35, (4.5, 0.45), (2.0, (*c, 0.95))
+            areas.append((P[T], (*c, fill)))
+            put(rim[0], P[E], (0.0, 0.0, 0.0, rim[1]))
+            put(line[0], P[E], line[1])
         # the asked place: faint while on its way, yellow and dashed while the leash pulls (the cloth cannot follow)
         if st['base'] is not None:
             for k, pid in enumerate(st['ids']):
+                if pid in st.get('free', ()) and pid not in (st.get('hand') or ()):
+                    continue                              # let go: it has no place
                 a_ = (st.get('asked') or {}).get(pid)
                 s = a_[0] if a_ is not None else (st['shown'] or {}).get(pid)   # the asked place at once (B-1)
                 if not s or (a_ is None and s.get('arrived') and k not in st['dashed']):
                     continue
-                B = st['base']
-                E = st['edges'][k]
-                vs = np.unique(E)
-                P = np.zeros_like(B)
-                P[vs] = (B[vs] - s['pivot']) @ _qmat(s['quat']).T + np.asarray(s['pivot']) + np.asarray(s['move'])
-                P = to_w(P)
+                B = base(st, k)[st['edges'][k].ravel()]
+                L = to_w((B - s['pivot']) @ _qmat(s['quat']).T + np.asarray(s['pivot']) + np.asarray(s['move']))
                 if k in st['dashed']:
-                    draws.append((_lines(P, E, dashed=True), (1.0, 0.85, 0.1, 0.95), 2.0))
+                    put(2.0, _dashed(L), (1.0, 0.85, 0.1, 0.95))
                 elif a_ is not None:
-                    draws.append((_lines(P, E), (1.0, 1.0, 1.0, 0.8), 2.0))     # asked, the cloth on its way
+                    put(2.0, L, (1.0, 1.0, 1.0, 0.8))     # asked, the cloth on its way
                 else:
-                    draws.append((_lines(P, E), (1.0, 1.0, 1.0, 0.35), 1.0))
-        for pts, col, w in draws:
-            if not len(pts):
-                continue
-            gpu.state.line_width_set(w)
-            b = batch_for_shader(sh, 'LINES', {'pos': pts.astype(np.float32).tolist()})
-            sh.uniform_float('color', col)
-            b.draw(sh)
-        gpu.state.line_width_set(1.0)
+                    put(1.0, L, (1.0, 1.0, 1.0, 0.35))
+        gpu.state.blend_set('ALPHA')
+        gpu.state.depth_test_set('NONE')
+
+        def draw(sh, kind, parts):
+            pts = np.ascontiguousarray(np.concatenate([p for p, _c in parts]), np.float32)
+            if len(pts):
+                col = np.repeat(np.array([c for _p, c in parts], np.float32), [len(p) for p, _c in parts], axis=0)
+                batch_for_shader(sh, kind, {'pos': pts, 'color': col}).draw(sh)
+        sh = gpu.shader.from_builtin('SMOOTH_COLOR')
+        sh.bind()
+        if areas:
+            draw(sh, 'TRIS', areas)
+        sh = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
+        sh.bind()
+        sh.uniform_float('viewportSize', (bpy.context.region.width, bpy.context.region.height))
+        for w in sorted(lines, reverse=True):             # the dark rims under all the outlines
+            sh.uniform_float('lineWidth', w)
+            draw(sh, 'LINES', lines[w])
         gpu.state.blend_set('NONE')
     except Exception:                                 # noqa: BLE001  a drawing error must not stop the Live
         pass
@@ -592,6 +678,8 @@ def _key_start(op, st, context, event):
     st['key'] = {'mode': KEY_MODES[event.type], 'axis': None, 'g': g, 'region': region, 'rv3d': rv3d,
                  'xy0': (event.mouse_x, event.mouse_y), 'xy': (event.mouse_x, event.mouse_y),
                  'back': PG.ask(g, 'plane', 0, (0.0, 0.0, 0.0))}
+    if st.get('hand'):
+        _write(st, {})
     _status(context, st['key'])
     _redraw(context)
     return True
@@ -654,8 +742,9 @@ def _key_send(op, st, key):
 def _key_end(op, st, context, back, click=False):
     key, st['key'] = st['key'], None
     st['eat'] = {'LEFTMOUSE'} if click else {'ESC', 'RIGHTMOUSE'}   # its release and held repeats stay the pin's
-    if back:
-        _write(st, {'moves': {st['ids'][key['g']['k']]: key['back']}})
+    over(st)
+    if let_go(st) or back or st.get('along'):
+        _write(st, {'moves': {st['ids'][key['g']['k']]: key['back']}} if back else {})
     _status(context, None)
     _redraw(context)
 

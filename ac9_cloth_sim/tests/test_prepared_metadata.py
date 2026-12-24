@@ -1,4 +1,4 @@
-import json,tempfile,unittest
+import json,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from ac9_cloth_sim.solver import prepared_live as P
@@ -7,6 +7,23 @@ class Metadata(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX virtualenv executable symlinks')
+    def test_two_environments_using_the_same_python_keep_their_own_packages(self):
+        interpreters = []
+        for name in ('hip', 'other'):
+            env = self.root / name
+            (env / 'bin').mkdir(parents=True)
+            (env / 'pyvenv.cfg').touch()
+            python = env / 'bin' / 'python'
+            python.symlink_to(sys.executable)
+            interpreters.append(P.interpreter_path(python))
+            self.assertEqual(interpreters[-1], str(python))
+        self.assertFalse(P.same_interpreter(*interpreters))
+
+    def test_prepared_worker_identity_includes_hip_requirement(self):
+        self.assertNotEqual(P.environment_id({}), P.environment_id({'AC9_REQUIRE_HIP':'1'}))
+
     def test_manifest_does_not_read_record_and_still_detects_metadata_edits(self):
         metadata=self.root/'package.dist-info';metadata.mkdir()
         file=metadata/'METADATA';file.write_bytes(b'Name: package\nVersion: 1\n')

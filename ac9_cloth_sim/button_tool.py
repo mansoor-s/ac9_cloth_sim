@@ -28,6 +28,7 @@ from mathutils import Vector
 from . import button_ui as BU
 from . import icons as _IC
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import undo_guard as UG
 from .core import buttons as BT
@@ -669,6 +670,7 @@ def _square(xy, r):
     return [(x - r, y - r, 0), (x + r, y - r, 0), (x + r, y + r, 0), (x - r, y + r, 0), (x - r, y - r, 0)]
 
 
+@redraw.drawing
 def _draw():
     context = bpy.context
     try:

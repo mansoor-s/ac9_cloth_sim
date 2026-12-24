@@ -324,7 +324,7 @@ def install(g):
                     op = Operation()
                     op.info = {'dir': folder, 'stages': ['one']}
                     op.stage_dirs, op.mode, op.button = [str(stage)], 'LIVE', 'LIVE'
-                    op.ob = NS(data=NS(vertices=[0]), modifiers=[])
+                    op.ob = NS(data=NS(vertices=[0]), modifiers=[], mode='OBJECT')
                     op.t_start, op.solver_s, op.failed, op.stopped_by_user = time.time(), [0.01], True, True
                     op._log_stages = lambda *args: None
                     reports=[]

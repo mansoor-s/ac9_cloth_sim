@@ -1,0 +1,16 @@
+--- a/warp/native/warp.cu
++++ b/warp/native/warp.cu
+@@ -1735,6 +1735,13 @@
+
+ bool wp_memset_device(void* context, void* dest, int value, size_t n, void* stream)
+ {
++#if WP_ENABLE_HIP
++    // A zero-byte memset is a no-op. HIP graph capture rejects its null destination,
++    // and the resulting error can also poison a following rocPRIM operation.
++    if (n == 0)
++        return true;
++#endif
++
+     ContextGuard guard(context);
+
+     cudaStream_t cuda_stream;

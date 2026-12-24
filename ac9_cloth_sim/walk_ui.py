@@ -17,6 +17,7 @@ from gpu_extras.batch import batch_for_shader
 from . import draft_tool as T
 from . import overlay
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import view_visibility as VV
 from .core import draft as D
@@ -197,6 +198,7 @@ def _build(context, spec, outlines):
     return _cache
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     if not VV.allows_pattern(context):
@@ -227,6 +229,7 @@ def _draw_view():
     gpu.state.blend_set('NONE')
 
 
+@redraw.drawing
 def _draw_px():
     context = bpy.context
     if not VV.allows_pattern(context):

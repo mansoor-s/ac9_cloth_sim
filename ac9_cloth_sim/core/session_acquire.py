@@ -7,6 +7,7 @@ worker disposes its own late result, even after Blender timers are removed.
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from . import live_session
@@ -105,6 +106,14 @@ class Acquisition:
         return self.done.is_set() and not self.thread.is_alive()
 
 
+def development_python(source):
+    root = Path(source).resolve().parent.parent
+    if sys.platform.startswith('linux'):
+        from . import linux_backend
+        return str(root / '.venv' / linux_backend.current().lower() / 'bin' / 'python')
+    return str(root / 'sim_spike' / 'newton_env' / 'Scripts' / 'python.exe')
+
+
 def warm_args(snapshot):
     """Resolve only immutable strings/flags captured by the Blender thread."""
     import importlib.util
@@ -118,8 +127,7 @@ def warm_args(snapshot):
         if folder not in bundled:bundled.append(folder)
     python = next((p for p in snapshot['pythons'] if p and os.path.exists(p)), None)
     if python is None:
-        fallback = str(Path(snapshot['source']).resolve().parent.parent /
-                       'sim_spike' / 'newton_env' / 'Scripts' / 'python.exe')
+        fallback = development_python(snapshot['source'])
         if os.path.exists(fallback):
             python = fallback
         elif bundled is not None and os.path.exists(snapshot['executable']):

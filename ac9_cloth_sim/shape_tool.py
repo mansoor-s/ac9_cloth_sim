@@ -22,6 +22,7 @@ from gpu_extras.batch import batch_for_shader
 from .i18n import CTX, rpt, tx
 
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import view_visibility as VV
 from .core import draft as D
@@ -225,6 +226,7 @@ def _draw_gaps_px(ctx, M, lines):
     draw_gap_labels(ctx, M, lines)
 
 
+@redraw.drawing
 def _draw_mark():
     ctx = bpy.context
     if not VV.allows_pattern(ctx):
@@ -271,6 +273,7 @@ def _draw_mark():
     gpu.state.blend_set('NONE')
 
 
+@redraw.drawing
 def _draw_fold():
     """Red rings where the last refused carry folds (draft_tool.fold_marks), while the pattern is the refused one."""
     from . import draft_tool as DT
@@ -322,6 +325,7 @@ def _pattern_bbox(context):
     return _grid_cache['bbox']
 
 
+@redraw.drawing
 def _draw_grid():
     ctx = bpy.context
     try:

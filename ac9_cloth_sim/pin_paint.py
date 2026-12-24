@@ -24,6 +24,7 @@ from .core import pin_field as PF
 
 GROUP = "AC9 Pin"
 STORE_PROP = 'ac9_pins'                   # on the spec Text: JSON [{'id', 'name', 'sink', 'fields': {piece: field}}]
+                                          # ('on': False: resting; 'hold': False: it only moves the cloth, in Live)
 CANVAS_PROP = 'ac9_pin_canvas'            # on the canvas object: JSON {'names', 'mode', 'hidden', 'overlay'}
 PIECE_ATTR = 'ac9_canvas_piece'           # canvas vertices: the piece (index into names)
 CANVAS_COLL = 'AC9_PinCanvas'              # the canvas's own collection: shown only in the views it is laid out for
@@ -77,8 +78,9 @@ def save(context, pins, text=None):
 
 def has_pins(context=None, resting=False):
     """Any pin painted (in the record, or a canvas there: it may hold paint not yet folded in), or the marks of a
-    file from before 12/11 left to clean away. resting: a resting pin counts (Live: it can be switched on)."""
-    if (any(p.get('fields') and (resting or p.get('on', True)) for p in load(context))
+    file from before 12/11 left to clean away. resting: a resting pin counts, and one that only moves the cloth (Live:
+    it can be switched on, or taken in hand)."""
+    if (any(p.get('fields') and (resting or holds(p)) for p in load(context))
             or canvas_object(context) is not None):
         return True
     scene = getattr(context or bpy.context, 'scene', None)
@@ -109,6 +111,11 @@ def unique_name(pins, name, skip=None):
 def _id_number(p):
     s = str(p.get('id', ''))
     return int(s[4:]) if s.startswith('pin-') and s[4:].isdigit() else 0
+
+
+def holds(p):
+    """Does the pin keep the cloth in its place with nobody there to take it in hand?"""
+    return p.get('on', True) and p.get('hold', True)
 
 
 def new_pin(pins, name=None, sink=None):
@@ -898,7 +905,8 @@ def before_run(context):
 def run_pins(ob, names, flat, fp, F, resting=False):
     """The cfg 'pins' of a run on these arrays (the run's own mesh: flat mm, face pieces, triangles) from the record
     (and a canvas still there, read without writing), and notes for the report. resting (Live): a resting pin is
-    handed in too, marked "rest" (held at no stiffness until switched on, pin_live.sync_rest)."""
+    handed in too, marked "rest" (held at no stiffness until switched on, pin_live.sync_rest), and one that only moves the
+    cloth, marked "free"."""
     pins = fold(bpy.context, write=False)
     if not pins:
         return [], []
@@ -906,7 +914,7 @@ def run_pins(ob, names, flat, fp, F, resting=False):
     piece[np.asarray(F).ravel()] = np.repeat(np.asarray(fp), 3)
     out, notes = [], []
     for p in pins:
-        if not p.get('fields') or not (resting or p.get('on', True)):
+        if not p.get('fields') or not (resting or holds(p)):
             continue
         w = PF.resolve(p['fields'], flat, piece, names)
         v = np.nonzero(w > 0)[0]
@@ -920,7 +928,8 @@ def run_pins(ob, names, flat, fp, F, resting=False):
         if len(v):
             out.append({'id': p['id'], 'verts': v.tolist(), 'w': w[v].round(4).tolist(),
                         'sink_mm': PF.sink_mm(p.get('sink', PF.DEFAULT_SINK)),
-                        **({'rest': True} if not p.get('on', True) else {})})
+                        **({'rest': True} if not p.get('on', True) else {}),
+                        **({'free': True} if not p.get('hold', True) else {})})
             notes.append(f"pin {p['name']}: {len(v)} points, sink {PF.sink_mm(p.get('sink', PF.DEFAULT_SINK)):g} mm")  # i18n-skip: run log
     return out, notes
 

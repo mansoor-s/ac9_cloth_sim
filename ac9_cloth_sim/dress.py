@@ -10,6 +10,7 @@ is written to a PC2 point cache and played by a Mesh Cache modifier on the timel
 Job folder: <blend folder>/AC9_ClothSim_jobs/<time>/ (or the system temp folder for an unsaved file).
 """
 from . import messages as MSG
+from . import redraw
 import copy
 import hashlib
 import json
@@ -50,6 +51,7 @@ from .core import buttons as BT
 from .core import zippers as ZP
 from .core import elastic as EL
 from .core import fabric as FA
+from .core import mesh_points
 from .core import pattern_build
 from .core import phase_from as PHF
 from .core import presets
@@ -668,7 +670,7 @@ def newton_python(context):
         if os.path.exists(path):return path
     # Resolving a development junction can touch the remote checkout. Only
     # inspect that fallback when neither explicit interpreter is available.
-    p=os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'sim_spike', 'newton_env', 'Scripts', 'python.exe')
+    p=_session_acquire.development_python(__file__)
     if os.path.exists(bpy.path.abspath(p)):
         return os.path.normpath(bpy.path.abspath(p))
     if solver_path() is not None and os.path.exists(sys.executable):
@@ -3554,6 +3556,9 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
     if taper_out:
         rep2 = rep2 + ["  end taper left out on " + ", ".join(f"{k_.replace('|', ' ')} ({w_})"  # i18n-skip: run log
                                                             for k_, w_ in sorted(taper_out.items()))]
+    if live and local is None and not _fast_live and props.fast_preview:
+        stg = [(label, recipe.fast_preview(cfg)) for label, cfg in stg]
+        rep2 = rep2 + ['Fast Preview: the quick engine; turn it off for the final shape']  # i18n-skip: run log
     if _fast_live:
         from .core import fast_live as FL
         FL.preflight(spec, cs)
@@ -4402,15 +4407,25 @@ _GPU_FREE = {'t': -1e9, 'mb': None}
 
 
 def _gpu_free_mb():
-    """Free memory (MB) of the first GPU by nvidia-smi (about 50 ms), kept 60 s; None when it cannot be read."""
+    """Free VRAM for the optional standby worker, cached for sixty seconds."""
     if time.time() - _GPU_FREE['t'] < 60.0:
         return _GPU_FREE['mb']
     mb = None
     try:
-        r = subprocess.run(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits'],
-                           capture_output=True, text=True, timeout=3,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        mb = float(r.stdout.split()[0]) if r.returncode == 0 and r.stdout.split() else None
+        from .core import linux_backend
+        if linux_backend.current() == 'HIP':
+            # With multiple devices the HIP visible ordinal may be remapped.
+            # Only report a value when the amdgpu card is unambiguous.
+            totals = list(Path('/sys/class/drm').glob('card[0-9]*/device/mem_info_vram_total'))
+            if len(totals) == 1:
+                total = totals[0]
+                used = total.with_name('mem_info_vram_used')
+                mb = (int(total.read_text()) - int(used.read_text())) / (1024 * 1024)
+        else:
+            r = subprocess.run(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits'],
+                               capture_output=True, text=True, timeout=3,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            mb = float(r.stdout.split()[0]) if r.returncode == 0 and r.stdout.split() else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
     _GPU_FREE.update(t=time.time(), mb=mb)
@@ -5094,10 +5109,17 @@ def _mesh_back(context, ob, job):
     return garment_object(context, ob.name, z['flat'], z['F'], z['fp'], X, names)
 
 
-def set_positions(ob, X_m):
+def set_positions(ob, X_m, quiet=False):
+    """quiet: only the next depsgraph update hears of it. A mesh's own update() has the sidebar and the Properties
+    editor drawn again too, for every shape of a run; its caller redraws the 3D views."""
     positions = _valid_positions(X_m, len(ob.data.vertices))
-    ob.data.vertices.foreach_set('co', positions.ravel())
-    ob.data.update()
+    from . import overlay
+    overlay.moving(ob)
+    mesh_points.write(ob.data, positions)
+    if quiet:
+        ob.data.transform(Matrix.Identity(4))
+    else:
+        ob.data.update()
     from . import piece_move as PM
     if not PM._busy[0] and PM.handles():
         PM.rebase_handles()
@@ -5194,6 +5216,7 @@ def _pc2_frames(path, n, n_p):
         return None
 
 
+@redraw.once
 def garment_co(context, ob):
     """The garment's vertices as the add-on made them (local m, float32 (n, 3)): the drape cache at the frame shown,
     else the mesh. Indexed as the solver's vertices whatever else is on the object: a person's modifiers (kept on the
@@ -5212,9 +5235,7 @@ def garment_co(context, ob):
                             generation=str(ob.get('ac9_job_generation', '')) or None)
             if co is not None and len(co) == len(ob.data.vertices):
                 return co
-    co = np.empty(len(me.vertices) * 3, np.float32)
-    me.vertices.foreach_get('co', co)
-    return co.reshape(-1, 3)
+    return mesh_points.read(me)
 
 
 def shown_shape(context, ob):
@@ -5382,6 +5403,44 @@ def undo_to_before(msg):
             pass
         return None
     bpy.app.timers.register(run, first_interval=0.05)
+
+
+def grab_patch(co, tris, point, face, radius):
+    """The vertices (a mask) a Ctrl+drag holds: within radius (m) of the clicked point, on cloth facing as the clicked
+    triangle does -- a wide grab reaches through a thin body, and held the cloth on its far side too."""
+    near = np.linalg.norm(co - point, axis=1) < radius
+    if face is None or radius <= GRAB_RADIUS_NARROW:
+        return near
+    a, b, c = (co[tris[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    facing = np.zeros(len(co), bool)
+    facing[tris[n @ n[face] > 0].ravel()] = True
+    return near & facing
+
+
+GRAB_RADIUS_NARROW = 0.02       # m: the default radius, where the far side is out of reach
+
+
+def cloth_under(ob, origin, direction, seen=None):
+    """(vertices (local m), triangles, (point, triangle) or None): what a ray (in ob's space) hits first of the garment
+    as it is shown now. seen: only these triangles."""
+    from . import overlay
+    from .core.ray_pick import first_hit
+    co, T = mesh_points.read(ob.data), overlay._garment_tris(ob, 0, len(ob.data.vertices))
+    hit = first_hit(co, T if seen is None else T[seen], origin, direction)
+    if hit is not None and seen is not None:
+        hit = hit[0], int(np.nonzero(seen)[0][hit[1]])
+    return co, T, hit
+
+
+def redraw_views(context):
+    """The 3D views' pictures drawn again, not the panels and headers round them."""
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == 'VIEW_3D':
+                for region in area.regions:
+                    if region.type == 'WINDOW':
+                        region.tag_redraw()
 
 
 class AC9_OT_SimDress(bpy.types.Operator):
@@ -5588,7 +5647,7 @@ class AC9_OT_SimDress(bpy.types.Operator):
         # an NVIDIA driver missing or older than the bundled CUDA: said at the press, before minutes of building the
         # GPU programs end in a failure; the run goes on (core/driver_check.py)
         from .core import driver_check
-        dw = driver_check.warning()
+        dw = driver_check.bundled_warning()
         if dw is not None:
             self.report({'WARNING'}, MSG.message(dw[0], *dw[1]))
         if self.mode == 'LIVE' and getattr(props, 'accurate_research', False):
@@ -5857,7 +5916,8 @@ class AC9_OT_SimDress(bpy.types.Operator):
         self._owner_window = context.window
         cls._active_wm, cls._active_window = wm, context.window
         try:
-            self._timer = wm.event_timer_add(0.05 if getattr(self, '_native_io', None) is not None else 0.25, window=context.window)
+            self._timer = wm.event_timer_add(self.QUICK_TIMER_S if self._quick else 0.05 if getattr(self, '_native_io', None) is not None
+                                             else 0.25, window=context.window)
             cls._active_timer = self._timer
             if not bpy.app.timers.is_registered(_watch_run_window):
                 bpy.app.timers.register(_watch_run_window, first_interval=0.25, persistent=True)
@@ -5919,6 +5979,11 @@ class AC9_OT_SimDress(bpy.types.Operator):
         env = solver_process_env(self.python, self.info.get('solver_env', {}))
         args = [os.path.join(d, 'scene.idx.npz'), os.path.join(d, 'avatar.npz'), *self.stage_dirs]
         cfg1 = os.path.join(self.stage_dirs[0], 'config.json')
+        try:
+            with open(cfg1, encoding='utf-8') as f:
+                self._quick = len(self.stage_dirs) == 1 and bool(json.load(f).get('quick_cloth'))
+        except (OSError, ValueError):
+            self._quick = False
         self._native_io = None
         if self.mode == 'LIVE' and self.info.get('settings', {}).get('native_three'):
             if len(self.stage_dirs) != 1:
@@ -6326,6 +6391,47 @@ class AC9_OT_SimDress(bpy.types.Operator):
         # 2 s of slack: a module the solver began before Blender noted the press still counts
         type(self)._built = _KC.built_since(self.t_start - 2.0)
 
+    def _take_shape(self, context, quiet=False):
+        """The solver's newest shape on the garment. True when there was one."""
+        live = self._stage_file('live.npy')
+        try:
+            at = os.stat(live)
+            mt = at.st_mtime_ns, at.st_ino
+            if mt == getattr(self, '_live_mt', None):
+                return False
+            set_positions(self._garment(context), np.load(live), quiet)
+            self._displayed_output = True
+            self._live_mt = mt
+            # how often the screen took a new shape, per stage (in the log at the stage's end): the user saw
+            # the garment move only between stages (2026-10-13); this tells it from a run
+            self._live_n = getattr(self, '_live_n', {})
+            self._live_n[self.k] = self._live_n.get(self.k, 0) + 1
+            return True
+        except FileNotFoundError:
+            return False
+        except (OSError, ValueError, EOFError) as exc:
+            rejected = (self.stage_dir, str(exc))
+            if rejected != getattr(self, '_live_rejected', None):
+                _trace('live_frame_rejected', stage=self.stage_dir, error=str(exc))
+                self._live_rejected = rejected
+            return False
+
+    # Fast Preview's engine gives up to 60 shapes a second: a timer event takes the newest one to the screen, and every
+    # QUICK_POLL_S one also does what a run's timer does otherwise (settings, status, the other editors)
+    QUICK_TIMER_S, QUICK_POLL_S = 0.005, 0.25
+    _quick = False
+    _quick_due = 0.0
+
+    def _quick_tick(self, context):
+        """True when this timer event was one of those in between."""
+        now = time.monotonic()
+        if not self._quick or self.proc is None or now >= self._quick_due or self._release is not None:
+            self._quick_due = now + self.QUICK_POLL_S
+            return False
+        if self._take_shape(context, quiet=True):
+            redraw_views(context)
+        return True
+
     def _poll(self, context):
         props = context.scene.ac9_cloth_sim
         if self._advance_prepared(context):return
@@ -6345,23 +6451,7 @@ class AC9_OT_SimDress(bpy.types.Operator):
         self.k = min(sum(done), len(self.stage_dirs) - 1)
         self.stage_dir = self.stage_dirs[self.k]
         self._log_stages(context, done)
-        live = self._stage_file('live.npy')
-        if os.path.exists(live):
-            try:
-                mt = os.path.getmtime(live)
-                if mt != getattr(self, '_live_mt', None):
-                    set_positions(self._garment(context), np.load(live))
-                    self._displayed_output = True
-                    self._live_mt = mt
-                    # how often the screen took a new shape, per stage (in the log at the stage's end): the user saw
-                    # the garment move only between stages (2026-10-13); this tells it from a run
-                    self._live_n = getattr(self, '_live_n', {})
-                    self._live_n[self.k] = self._live_n.get(self.k, 0) + 1
-            except (OSError, ValueError, EOFError) as exc:
-                rejected = (self.stage_dir, str(exc))
-                if rejected != getattr(self, '_live_rejected', None):
-                    _trace('live_frame_rejected', stage=self.stage_dir, error=str(exc))
-                    self._live_rejected = rejected
+        self._take_shape(context)
         f, n = self._progress()
         if self.mode in LIVE_MODES:
             self._read_held()
@@ -6395,6 +6485,8 @@ class AC9_OT_SimDress(bpy.types.Operator):
         elif self.mode == 'LIVE':
             if self.info.get('settings', {}).get('fast_live'):
                 MSG.set_status(props, MSG.message("Accurate (Experimental): frame {0} ({1:.0f} s). Ctrl+drag pulls the cloth (+Alt: through cloth, Ctrl+Shift: smooth), Esc or Stop keeps it", f, el))
+            elif self._quick:                              # its cloth never goes through cloth
+                MSG.set_status(props, MSG.message("{0}: frame {1} ({2:.0f} s). Ctrl+drag pulls the cloth (Ctrl+Shift: smooth), Esc or Stop keeps it", MSG.message(S.run_name('LIVE')), f, el))
             else:
                 MSG.set_status(props, MSG.message("{0}: frame {1} ({2:.0f} s). Ctrl+drag pulls the cloth (+Alt: through cloth, Ctrl+Shift: smooth), Esc or Stop keeps it", MSG.message(S.run_name('LIVE')), f, el))
         elif self.mode == 'LOCAL':
@@ -6519,6 +6611,9 @@ class AC9_OT_SimDress(bpy.types.Operator):
         self._finish_failed, self._finish_reason = False, None
         if getattr(self, '_control_binding', None) is not None:
             self._garment(context)
+        if self.ob.mode == 'EDIT':                         # its own copy of the shape would replace the result when it is left
+            with context.temp_override(object=self.ob, active_object=self.ob):
+                bpy.ops.object.mode_set(mode='OBJECT')
         d = self.info['dir']
         fr = []
         for k in range(len(self.info['stages'])):
@@ -6739,7 +6834,6 @@ class AC9_OT_SimDress(bpy.types.Operator):
 
     # ---- grab (PROVISIONAL: a first try to look at; how grabbing should feel is not decided yet)
     _grab = None                                  # (vertex ids, grabbed point, view depth point)
-    GRAB_RADIUS = 0.02                            # m: vertices within this of the clicked point are held
     # Alt held: the grab passes through the other cloth (the solver frees the contacts around it), to pull back
     # cloth that has gone through cloth; a grab started with Alt holds only the piece under the mouse (user 10/25;
     # Shift until 11/02, when Shift went to the stroke brush)
@@ -6748,7 +6842,6 @@ class AC9_OT_SimDress(bpy.types.Operator):
     # center under the mouse and the view ray to grab.json as {"stroke": true, ...}; the solver presses the cloth
     # around it down and carries it along as the brush moves
     _stroke = None                                # the view the stroke started in: (region, rv3d, area)
-    _stroke_bvh = None                            # (BVH of the shown mesh, built at time.time()), rebuilt every 0.2 s
     _stroke_id = 0                                # counts the drags: the solver carries the cloth within one only
     _note = None                                  # (status text, shown until): a Ctrl+drag that was refused
 
@@ -6811,23 +6904,14 @@ class AC9_OT_SimDress(bpy.types.Operator):
         o = mi @ region_2d_to_origin_3d(region, rv3d, xy)
         d = mi.to_3x3() @ region_2d_to_vector_3d(region, rv3d, xy)
         me = self.ob.data
-        co = np.empty(len(me.vertices) * 3, np.float32)
-        me.vertices.foreach_get('co', co)
-        co = co.reshape(-1, 3)
-        tri = np.empty(len(me.polygons) * 3, np.int64)
-        me.polygons.foreach_get('vertices', tri)
         # pieces hidden in 3D (piece_hide) are not grabbed: the ray goes through them to the cloth behind, and their
         # vertices are not pulled with it (what is not seen is not moved)
         seen = self._seen_faces(context, me)
-        T = tri.reshape(-1, 3)
-        bvh = BVHTree.FromPolygons(co.tolist(), (T if seen is None else T[seen]).tolist(), all_triangles=True)
-        hit = bvh.ray_cast(o, d)
-        if hit[0] is None:
+        co, T, hit = cloth_under(self.ob, o, d, seen)
+        if hit is None:
             return False
-        if seen is not None and hit[2] is not None:
-            hit = (hit[0], hit[1], int(np.nonzero(seen)[0][hit[2]]), hit[3])
-        p = np.array(hit[0])
-        near = np.linalg.norm(co - p, axis=1) < self.GRAB_RADIUS
+        p, face = hit
+        near = grab_patch(co, T, p, face, float(context.scene.ac9_cloth_sim.grab_radius) / 1000.0)
         if seen is not None:
             ok = np.zeros(len(co), bool)
             ok[T[seen].ravel()] = True
@@ -6835,18 +6919,17 @@ class AC9_OT_SimDress(bpy.types.Operator):
         self._through = bool(event.alt)
         pa = me.attributes.get('ac9_piece')
         fp = None
-        if pa is not None and hit[2] is not None:
+        if pa is not None:
             fp = np.empty(len(me.polygons), np.int32)
             pa.data.foreach_get('value', fp)
         if self._through and fp is not None:
             # through: only the piece under the mouse; the cloth it crosses is what it has to pass (Fable 10/25 b-2)
             mine = np.zeros(len(co), bool)
-            mine[tri.reshape(-1, 3)[fp == fp[hit[2]]].ravel()] = True
+            mine[T[fp == fp[face]].ravel()] = True
             near &= mine
         if fp is not None:
             held = self._held_pieces()
-            refused = drop_held(json.loads(self.ob.get('ac9_piece_names', '[]')), held, fp, tri.reshape(-1, 3),
-                                near, hit[2])
+            refused = drop_held(json.loads(self.ob.get('ac9_piece_names', '[]')), held, fp, T, near, face)
             if refused:
                 return refused, held[refused]
         ids = np.nonzero(near)[0].tolist()
@@ -6869,21 +6952,12 @@ class AC9_OT_SimDress(bpy.types.Operator):
             with context.temp_override(area=area, region=region):
                 if not VV.object_allowed(context, self.ob):
                     return False
-        now = time.time()
         if start:
             self._stroke_id += 1
-        if start or self._stroke_bvh is None or now - self._stroke_bvh[1] > 0.2:
-            me = self.ob.data                     # the shown frame follows the solver: the BVH follows it
-            co = np.empty(len(me.vertices) * 3, np.float32)
-            me.vertices.foreach_get('co', co)
-            tri = np.empty(len(me.polygons) * 3, np.int64)
-            me.polygons.foreach_get('vertices', tri)
-            self._stroke_bvh = (BVHTree.FromPolygons(co.reshape(-1, 3).tolist(), tri.reshape(-1, 3).tolist(),
-                                                     all_triangles=True), now)
         mi = self.ob.matrix_world.inverted()
         ray = (mi.to_3x3() @ region_2d_to_vector_3d(region, rv3d, xy)).normalized()
-        hit = self._stroke_bvh[0].ray_cast(mi @ region_2d_to_origin_3d(region, rv3d, xy), ray)
-        if hit[0] is None:
+        hit = cloth_under(self.ob, mi @ region_2d_to_origin_3d(region, rv3d, xy), ray)[2]
+        if hit is None:
             return False
         props = context.scene.ac9_cloth_sim
         try:
@@ -7206,6 +7280,11 @@ class AC9_OT_SimDress(bpy.types.Operator):
                     pass
             return self._end(context, {'CANCELLED'})
         if event.type == 'TIMER':
+            if self._quick_tick(context):
+                if self.mode == 'LIVE':
+                    from . import pin_live as PL
+                    PL.tick(self, between=True)
+                return {'PASS_THROUGH'}
             self._try_release()
             if self.mode in LIVE_MODES and self.proc is not None:
                 self._write_params(context)
@@ -8076,10 +8155,21 @@ class AC9ClothSimPreferences(bpy.types.AddonPreferences):
     simulation_work_dir: bpy.props.StringProperty(
         name=JA.WORK_LABEL, description=JA.WORK_HELP, subtype='DIR_PATH', default='')
 
+    linux_backend: bpy.props.EnumProperty(
+        name="Linux GPU Backend",
+        items=(('CUDA', "CUDA", "NVIDIA GPU with upstream warp-lang"),
+               ('HIP', "HIP", "AMD GPU with AMD's ROCm port of Warp")),
+        default='CUDA',
+        update=lambda self, _context: __import__(__package__ + '.core.linux_backend', fromlist=['x']).set_current(
+            self.linux_backend))
+
     newton_python: bpy.props.StringProperty(
         name="Newton Python", subtype='FILE_PATH',
-        description="python.exe of an environment with newton and warp-lang (development setup; empty: the "
-                    "release's bundled ones in Blender's own Python)",
+        description=("Path to the Python executable in the environment with Newton and Warp (CUDA: upstream "
+                     "warp-lang; HIP: AMD Warp). Empty: the checkout's .venv/cuda or .venv/hip"
+                     if sys.platform.startswith('linux') else
+                     "python.exe of an environment with newton and warp-lang (development setup; empty: the "
+                     "release's bundled ones in Blender's own Python)"),
         default="")
 
     # the frames on the timeline after a run (the job's drape.pc2 and the stages' frames), or only the shape when it
@@ -8163,6 +8253,8 @@ class AC9ClothSimPreferences(bpy.types.AddonPreferences):
         from . import distribution, manual_links
         manual_links.draw_preferences(self.layout)
         distribution.draw(self.layout, context)
+        if sys.platform.startswith('linux'):
+            self.layout.prop(self, "linux_backend")
         self.layout.prop(self, "newton_python")
         self.layout.prop(self, "simulation_work_dir")
         self.layout.row().prop(self, "default_unit", expand=True)
@@ -8309,6 +8401,10 @@ def register():
     BR.register()
     for c in CLASSES:
         bpy.utils.register_class(c)
+    if sys.platform.startswith('linux'):
+        from .core import linux_backend
+        addon = bpy.context.preferences.addons.get(__package__)
+        linux_backend.set_current(getattr(getattr(addon, 'preferences', None), 'linux_backend', 'CUDA'))
     if _stop_on_load not in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.append(_stop_on_load)
     for h in [h for h in bpy.app.handlers.undo_post if getattr(h, '__name__', '') == '_drop_missing_cache']:

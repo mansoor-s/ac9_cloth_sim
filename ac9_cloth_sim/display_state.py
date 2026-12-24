@@ -7,6 +7,7 @@ evidence that a piece changed its shape source. No new saved state enum.
 """
 from . import prepare_build as PB
 from . import garment_owner as GO
+from . import redraw
 import json
 import os
 from .core import spec as S
@@ -108,6 +109,7 @@ def plan(spec, result=(), placed=(), reset=(), hidden=()):
     return out
 
 
+@redraw.once
 def snapshot(spec, g=None, *, owner=GO.CURRENT):
     import bpy
     from . import placed_view as PV

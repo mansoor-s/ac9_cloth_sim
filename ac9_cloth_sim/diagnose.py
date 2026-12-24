@@ -28,6 +28,7 @@ from gpu_extras.batch import batch_for_shader
 from . import overlay
 from . import piece_look as PL
 from . import placed_view as PLV
+from . import redraw
 from . import store
 from . import pattern_view as PV
 from . import view_visibility as VV
@@ -140,8 +141,20 @@ def _pieces(context, spec, outlines):
     return out, tuple(map(str, key))
 
 
+_gflat = {'owner': None}
+
+
 def _garment_flat(ob):
-    """The garment's pattern points (mm) per vertex, from its UV (pattern mm / 1000, dress.garment_object)."""
+    """The garment's pattern points (mm) per vertex, from its UV (pattern mm / 1000, dress.garment_object). Kept while
+    a run only moves the garment."""
+    from . import overlay
+    owner = overlay.surface(ob) if overlay.only_moved(ob.data) else None
+    if owner is None or _gflat['owner'] != owner:
+        _gflat.update(owner=owner, flat=_read_flat(ob))
+    return _gflat['flat']
+
+
+def _read_flat(ob):
     me = ob.data
     uv = me.uv_layers.get('UVMap')
     if uv is None:
@@ -223,6 +236,7 @@ def view_stretch(context):
     return _d.get('views', {}).get(area, {}).get('per', {})
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)
@@ -757,6 +771,7 @@ def label_places(marks, size):
     return out
 
 
+@redraw.drawing
 def _draw_px():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)

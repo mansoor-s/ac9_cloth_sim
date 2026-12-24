@@ -43,42 +43,57 @@ def capture(flat, piece, F, w, names):
     return out
 
 
+def _pairs(Q, P, T, pad):
+    """The points and the triangles whose boxes (pad mm larger) hold them: two arrays, by point and triangle."""
+    lo, hi = P[T].min(1) - pad, P[T].max(1) + pad
+    step, found = max(1, 4_000_000 // max(len(T), 1)), []
+    for k in range(0, len(Q), step):
+        q = Q[k:k + step, None]
+        i, t = np.nonzero(((q >= lo) & (q <= hi)).all(2))
+        found.append((i + k, t))
+    return tuple(np.concatenate(v) for v in zip(*found)) if found else (np.zeros(0, int), np.zeros(0, int))
+
+
+def _first(i, *keys):
+    """The place of each point's best pair: the least of the first key, then of the next ones."""
+    order = np.lexsort((*keys[::-1], i))
+    return order[np.r_[True, i[order][1:] != i[order][:-1]]] if len(order) else order
+
+
 def _locate(Q, P, T):
-    """For each point: (triangle, barycentric (3,)) of the field triangle that holds it, or (-1, None)."""
-    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
-    v0, v1 = b - a, c - a
-    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    """For each point: (triangle, barycentric (3,)) of the field triangle that holds it, or (-1, 0)."""
+    out_t, out_b = np.full(len(Q), -1), np.zeros((len(Q), 3))
+    i, t = _pairs(Q, P, T, 1e-6)
+    a = P[T[t, 0]]
+    v0, v1, v2 = P[T[t, 1]] - a, P[T[t, 2]] - a, Q[i] - a
+    d00, d01, d11, d20, d21 = ((p * q).sum(1) for p, q in ((v0, v0), (v0, v1), (v1, v1), (v2, v0), (v2, v1)))
     den = d00 * d11 - d01 * d01
     den = np.where(np.abs(den) < 1e-30, 1e-30, den)
-    lo, hi = P[T].min(1), P[T].max(1)
-    out_t, out_b = np.full(len(Q), -1), np.zeros((len(Q), 3))
-    for i, q in enumerate(Q):
-        cand = np.nonzero((q >= lo - 1e-6).all(1) & (q <= hi + 1e-6).all(1))[0]
-        if not len(cand):
-            continue
-        v2 = q - a[cand]
-        d20, d21 = (v2 * v0[cand]).sum(1), (v2 * v1[cand]).sum(1)
-        bv = (d11[cand] * d20 - d01[cand] * d21) / den[cand]
-        bw = (d00[cand] * d21 - d01[cand] * d20) / den[cand]
-        bu = 1 - bv - bw
-        m = np.minimum(np.minimum(bu, bv), bw)
-        j = int(m.argmax())
-        if m[j] >= -1e-6:
-            out_t[i], out_b[i] = cand[j], np.clip([bu[j], bv[j], bw[j]], 0, 1)
+    bv, bw = (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den
+    b = np.stack([1 - bv - bw, bv, bw], 1)
+    m = b.min(1)
+    k = _first(i, -m, t)
+    k = k[m[k] >= -1e-6]
+    out_t[i[k]], out_b[i[k]] = t[k], np.clip(b[k], 0, 1)
     return out_t, out_b
 
 
-def _nearest_on_outline(q, P, T, W, tol):
-    best = (np.inf, 0.0)
-    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
-    for s0, s1, i0, i1 in ((a, b, 0, 1), (b, c, 1, 2), (c, a, 2, 0)):
-        e = s1 - s0
-        t = np.clip(((q - s0) * e).sum(1) / np.maximum((e * e).sum(1), 1e-30), 0, 1)
-        d = ((s0 + t[:, None] * e - q) ** 2).sum(1)
-        j = int(d.argmin())
-        if d[j] < best[0]:
-            best = (d[j], (1 - t[j]) * W[T[j, i0]] + t[j] * W[T[j, i1]])
-    return best[1] if best[0] <= tol ** 2 else 0.0
+def _nearest_on_outline(Q, P, T, W, tol):
+    """For each point: the weight at the nearest place of a triangle's edge, 0 where that is further than tol."""
+    out = np.zeros(len(Q))
+    i, t = _pairs(Q, P, T, tol)
+    n = len(i)
+    if not n:
+        return out
+    i, t, side = np.tile(i, 3), np.tile(t, 3), np.repeat(np.arange(3), n)
+    u, v = T[t, side], T[t, (side + 1) % 3]
+    s, e = P[u], P[v] - P[u]
+    at = np.clip(((Q[i] - s) * e).sum(1) / np.maximum((e * e).sum(1), 1e-30), 0, 1)
+    d = ((s + at[:, None] * e - Q[i]) ** 2).sum(1)
+    k = _first(i, d, side, t)
+    k = k[d[k] <= tol ** 2]
+    out[i[k]] = (1 - at[k]) * W[u[k]] + at[k] * W[v[k]]
+    return out
 
 
 def resolve(fields, flat, piece, names, snap_mm=1e-3):
@@ -91,14 +106,13 @@ def resolve(fields, flat, piece, names, snap_mm=1e-3):
     for name, f in (fields or {}).items():
         if name not in idx or not f.get('tris'):
             continue
-        sel = np.nonzero(piece == idx[name])[0]
         P, T, W = np.asarray(f['pts'], float), np.asarray(f['tris'], np.int64), np.asarray(f['w'], float)
+        sel = np.nonzero((piece == idx[name]) & (flat >= P.min(0) - snap_mm).all(1) & (flat <= P.max(0) + snap_mm).all(1))[0]
         t, bc = _locate(flat[sel], P, T)
         val = np.zeros(len(sel))
         ok = t >= 0
         val[ok] = (bc[ok] * W[T[t[ok]]]).sum(1)
-        for k in np.nonzero(~ok)[0]:
-            val[k] = _nearest_on_outline(flat[sel[k]], P, T, W, snap_mm)
+        val[~ok] = _nearest_on_outline(flat[sel[~ok]], P, T, W, snap_mm)
         w[sel] = np.maximum(w[sel], val)
     # below what a field keeps (4 decimals): the rounding of its points, not paint (it spread the paint a ring each
     # time a painted mesh was read and shown again)

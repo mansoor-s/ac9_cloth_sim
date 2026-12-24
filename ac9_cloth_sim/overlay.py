@@ -18,6 +18,7 @@ from gpu_extras.batch import batch_for_shader
 from . import pattern_view as PV
 from . import result_reference as RR
 from . import placed_view as PLV
+from . import redraw
 from . import store
 from . import view_visibility as VV
 from .core import body_axes as BA
@@ -36,6 +37,8 @@ _jobseg = {'key': None}
 _gpos = {'key': None}        # the garment's seam points, kept while the frame, the shape and the transform stay
 _batch3 = {'key': None}      # the 3D seam batch, kept while the points and the view stay
 _mesh_epochs = {}           # session_uid of an object or mesh -> the epoch its geometry last changed in
+_surface_epochs = {}        # the same, without the changes that only moved its vertices (moving)
+_moving = set()             # session_uids a run is moving the vertices of, until the next depsgraph update
 _mesh_epoch = 0
 _generation = [0]           # bumped on undo / redo / load: datablocks swapped without a depsgraph update
 _scene_index_cache = {'key': None}
@@ -50,7 +53,11 @@ def _geometry_changed(_scene, depsgraph):
         if update.is_updated_geometry and isinstance(update.id, (bpy.types.Mesh, bpy.types.Object)):
             _mesh_epoch += 1
             # session_uid, not the pointer: a freed datablock's address can come back for another one
-            _mesh_epochs[update.id.original.session_uid] = _mesh_epoch
+            uid = update.id.original.session_uid
+            _mesh_epochs[uid] = _mesh_epoch
+            if uid not in _moving:
+                _surface_epochs[uid] = _mesh_epoch
+    _moving.clear()
 
 
 @bpy.app.handlers.persistent
@@ -58,6 +65,8 @@ def _datablocks_swapped(*_args):
     """Undo, redo and a file load replace datablocks without reporting their geometry as updated."""
     _generation[0] += 1
     _mesh_epochs.clear()
+    _surface_epochs.clear()
+    _moving.clear()
 
 
 def watching():
@@ -68,6 +77,34 @@ def watching():
 def epoch(id_):
     """The epoch the object's or mesh's geometry last changed in (0: not since the handler started)."""
     return _mesh_epochs.get(id_.session_uid, 0)
+
+
+def surface_epoch(id_):
+    """The epoch something other than the places of its vertices last changed in: what is keyed on it (triangles,
+    pieces, pattern coordinates) is not made again for every shape of a run."""
+    return _surface_epochs.get(id_.session_uid, 0)
+
+
+def moving(ob):
+    """Before a run writes the places of ob's vertices, and nothing else of it. A change that still waits for its
+    depsgraph update would come as one with this one: then it counts as a change of the surface."""
+    dg = bpy.context.view_layer.depsgraph
+    if not (dg.id_type_updated('MESH') or dg.id_type_updated('OBJECT')):
+        _moving.update((ob.session_uid, ob.data.session_uid))
+
+
+def only_moved(id_):
+    """The last change of the object's or mesh's geometry was a run's new shape (moving)."""
+    return watching() and epoch(id_) > surface_epoch(id_)
+
+
+def surface(ob, ngons=False):
+    """What the triangles, pieces and pattern coordinates of ob's mesh are kept for. ngons: the triangles of a larger
+    face depend on where its corners are, so every new shape counts."""
+    me = ob.data
+    return (ob.as_pointer(), me.as_pointer(), len(me.vertices), len(me.polygons), len(me.loops), surface_epoch(ob),
+            surface_epoch(me), _generation[0], (epoch(ob), epoch(me)) if ngons else None)
+
 
 RUNG_MM = 10.0       # one rung about every 10 mm of seam (a ladder, not a wall)
 LIFT_MM = 5.0        # 3D seam lines drawn this much towards the eye, so the cloth they lie on does not hide them
@@ -884,6 +921,34 @@ def _seam_index(job, ob, n_verts, spec, outlines):
     return _scene_seam_index(ob, n_verts, spec, outlines)
 
 
+_matkey = {'owner': None}
+
+
+def _material_key(ob):
+    """What the seam index reads of the garment's mesh: connectivity, piece of each face and pattern UV, not where the
+    vertices are. A Live update only moves vertices; keyed on the geometry's epoch the index was made again every frame."""
+    me = ob.data
+    if watching() and _matkey['owner'] == surface(ob, _matkey.get('ngons', False)):
+        return _matkey['key']
+    connectivity, ngons = PLV._connectivity_key(me)
+    parts = []
+    attr, uv = me.attributes.get('ac9_piece'), me.uv_layers.get('UVMap')
+    if attr is not None and attr.data_type == 'INT':
+        values = np.empty(len(attr.data), np.int32)
+        attr.data.foreach_get('value', values)
+        parts.append((attr.domain, hash(values.tobytes())))
+    else:
+        parts.append(None)
+    if uv is not None:
+        values = np.empty(len(uv.data) * 2, np.float32)
+        uv.data.foreach_get('uv', values)
+        parts.append(hash(values.tobytes()))
+    # an n-gon's triangles depend on where its corners are
+    key = (connectivity, tuple(parts), epoch(me) if ngons else None)
+    _matkey.update(owner=surface(ob, ngons), key=key, ngons=ngons)
+    return key
+
+
 def _garment_segments(job, spec, n_verts, outlines=None, ob=None):
     """Vertex index pairs (M x 2), colors and seam ids of the garment's seam ladders (cached per job and spec).
     A seam the job sewed: its stitched vertices on side a and on side b chained in stitch order (broken where two
@@ -905,7 +970,7 @@ def _garment_segments(job, spec, n_verts, outlines=None, ob=None):
     except OSError:
         generation = None
     owner_key = ((ob.as_pointer(), ob.data.as_pointer(),
-                  epoch(ob.data), _generation[0], str(ob.get('ac9_piece_names', '')),
+                  _material_key(ob), _generation[0], str(ob.get('ac9_piece_names', '')),
                   float(bpy.context.scene.ac9_cloth_sim.mesh_size), str(ob.get('ac9_job_generation', '')))
                  if ob is not None else None)
     key = (job, store._cache['key'], n_verts, generation, owner_key)
@@ -1254,10 +1319,7 @@ ILINE_STEP_MM = 3.0
 def _garment_tris(ob, lo, hi):
     """The garment mesh's triangles among the vertices lo..hi (a piece), indexed from lo."""
     me = ob.data
-    owner = (ob.as_pointer(), me.as_pointer(), len(me.vertices), len(me.polygons), len(me.loops),
-             epoch(ob), epoch(me), _generation[0])
-    watched = watching()
-    if watched and _gtri.get('owner') == owner:
+    if watching() and _gtri.get('owner') == surface(ob, _gtri.get('ngons', False)):
         T = _gtri['T']
         if lo == 0 and hi == len(me.vertices):
             return T
@@ -1274,7 +1336,7 @@ def _garment_tris(ob, lo, hi):
         T = np.empty(len(me.loop_triangles) * 3, np.int32)
         me.loop_triangles.foreach_get('vertices', T)
         _gtri.update(key=key, T=T.reshape(-1, 3))
-    _gtri['owner'] = owner
+    _gtri.update(owner=surface(ob, ngons), ngons=ngons)
     T = _gtri['T']
     if lo == 0 and hi == len(me.vertices):
         return T
@@ -1881,6 +1943,7 @@ def _tool_tab_seam(context):
         return False
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)
@@ -2060,6 +2123,7 @@ def _draw_view():
     gpu.state.blend_set('NONE')
 
 
+@redraw.drawing
 def _draw_px():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)

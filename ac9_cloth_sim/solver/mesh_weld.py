@@ -49,9 +49,10 @@ def open_faces(co, tri, tol=TOL_MM):
         return np.zeros(0, bool)
     W = welded_tri(co, tri, tol)[0]
     E = np.sort(np.r_[W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]], 1)
-    u, c = np.unique(E, axis=0, return_counts=True)
+    u, c = np.unique(E[:, 0] * len(co) + E[:, 1], return_counts=True)
+    u = u[c == 1]
     on = np.zeros(len(co), bool)
-    on[u[c == 1].ravel()] = True
+    on[u // len(co)] = on[u % len(co)] = True
     return on[W].any(1)
 
 

@@ -30,6 +30,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
 from . import dress
+from . import redraw
 from . import pattern_view as PV
 from . import placement
 from . import store
@@ -1528,6 +1529,7 @@ def _preview_allowed(context):
     return False
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     mp = getattr(context.scene, 'ac9_cloth_sim_measure', None)
@@ -1569,6 +1571,7 @@ def _draw_view():
     gpu.state.blend_set('NONE')
 
 
+@redraw.drawing
 def _draw_px():
     context = bpy.context
     mp = getattr(context.scene, 'ac9_cloth_sim_measure', None)

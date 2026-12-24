@@ -17,6 +17,8 @@ MODIFIED by AC9 (OpenFashion), license text in solver/newton_patch/LICENSE:
   solver/native_experimental_packed.py
   solver/native_experimental_small_tiles.py
   solver/native_experimental_sparse_contacts.py
+The Linux port adapts force and Hessian reductions in the packed and small-tile kernels for HIP.
+Their native HIP subgroup implementation is in solver/native_tile_reduce.py (Apache-2.0).
 Each says at its top what was changed; every change is marked in the file ("sim_spike local patch",
 "aniso_membrane local patch", "AC9 ..."). The add-on's solver loads them in place of Newton's own modules, only on
 the Newton 1.6.0 they were made from (solver/newton_vbd.py, NEWTON_BASE_SHA256). The installed newton is not changed.

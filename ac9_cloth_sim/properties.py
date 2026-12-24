@@ -740,8 +740,29 @@ class AC9ClothSimProps(PropertyGroup):
                                                 "stays still until the piece is sewn on. Pieces placed again and sewn "
                                                 "to each other are not held. Off: the garment is pulled toward the "
                                                 "piece and rises")
+    # read when a run starts (dress.prepare, core/recipe.fast_preview)
+    fast_preview: BoolProperty(name="Fast Preview", default=False,
+                               description="Simulate with the quick engine, for shaping the cloth by hand: it moves as "
+                                           "fast as real cloth. While seams are still being sewn the full solver runs. "
+                                           "Turn it off and Simulate again for the final shape. Takes effect on the "
+                                           "next Simulate")
     live_gravity: BoolProperty(name="Gravity", default=True,
                                description="Simulate pulls the cloth down by gravity (can be switched while it runs)")
+    # read when a grab starts (dress.grab_patch), so it can be changed while it runs
+    grab_radius: FloatProperty(name="Grab Radius (mm)", default=20.0, min=5.0, max=100.0,
+                               description="Radius of the cloth held by Ctrl+drag while Simulate runs (larger: "
+                                           "follows the mouse better, moves a wider area)")
+    grab_radius_len: FloatProperty(name="Grab Radius", min=0.005, max=0.1, precision=1, step=LEN_STEP, subtype='DISTANCE',
+                                   unit='LENGTH', get=lambda s: s.grab_radius / 1000.0,
+                                   set=lambda s, v: setattr(s, 'grab_radius', v * 1000.0), options=set(),
+                                   description="Radius of the cloth held by Ctrl+drag while Simulate runs (larger: "
+                                               "follows the mouse better, moves a wider area)")
+    # read when a pin's move starts (pin_live.along), so it can be changed while it runs. (It takes the pins on every side
+    # along, not only the lower ones its name in saved files speaks of)
+    pull_lower_pins: BoolProperty(name="Pull Other Pins", default=True,
+                                  description="While a pin is moved in Simulate, the other pins come along as cloth "
+                                              "does: those beside and below it once the cloth between them is tight, "
+                                              "those further off later and less. Off: every other pin stays where it is")
     # the stroke brush in Live / Local Sim (Ctrl+Shift+drag, user 2026-11-02, DECISIONS cloth-sim-live-stroke-2026-11-02):
     # read when a stroke starts and as it moves, so they can be changed while it runs
     stroke_radius: FloatProperty(name="Smooth Radius (mm)", default=40.0, min=5.0, max=150.0,

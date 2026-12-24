@@ -15,6 +15,8 @@ See the docs for detailed requirements and the scope of GPU verification.
 
 This is alpha software. Features and controls may change. Saved .blend files may not open in a later version.
 
+For an experimental Linux x86-64 build on AMD GPUs, see [Linux HIP setup and verification](docs/linux-hip.md).
+
 ## Installation
 
 **[Installation steps (docs)](https://openfashion-labs.github.io/ac9_cloth_sim/installation/)** — drag the button on the [Installation links](https://openfashion-labs.github.io/ac9_cloth_sim/installation/) into Blender. The docs cover the first-time steps, adding the physics engine, and manual ZIP installation.

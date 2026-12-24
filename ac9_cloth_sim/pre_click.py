@@ -19,6 +19,7 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Vector
 
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import selection as SEL
 from . import view_visibility as VV
@@ -159,6 +160,7 @@ def _band(ctx, g, inside):
     return [tuple(p * 0.001) for p in GS.wall_tris(g, GS.angle_spans(rng, inside))]
 
 
+@redraw.drawing
 def _draw():
     ctx = bpy.context
     from . import place_preview as PP

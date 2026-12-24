@@ -22,6 +22,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from . import pin_live as PL
+from .core import mesh_points
 
 AXES = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 COLORS = ((0.96, 0.21, 0.32), (0.54, 0.86, 0.0), (0.16, 0.56, 0.96))
@@ -69,9 +70,7 @@ def _center(op, st, k):
     me = op.ob.data
     W = st['W'][k]
     v = np.nonzero(W > 0)[0]
-    co = np.empty(len(me.vertices) * 3, np.float32)
-    me.vertices.foreach_get('co', co)
-    P = co.reshape(-1, 3)[v].astype(np.float64)
+    P = mesh_points.read(me)[v].astype(np.float64)
     w = W[v].astype(np.float64)
     return (P * w[:, None]).sum(0) / max(w.sum(), 1e-12)
 
@@ -92,9 +91,14 @@ def _begin(op, st):
     """The handle's start: the solver's transform once it has answered every ask, re-centred on the cloth's center
     (the turn's center). None while the solver has not answered yet (no jump from a stale transform)."""
     PL._read_state(st)
+    k = st['sel']
+    if st['ids'][k] in st.get('free', ()):
+        PL.along(st)                                  # it only moves the cloth: from where that is now
+        PL.take(st, k)
+        return {'k': k, 'c': _center(op, st, k), 'q': np.array([1.0, 0.0, 0.0, 0.0]), 'mc': np.zeros(3),
+                'inv': np.array(op.ob.matrix_world.inverted().to_3x3(), np.float64), 'val': {}}
     if PL.waiting(st):
         return None
-    k = st['sel']
     c = handle_center(op, st, k)
     cur = PL._goal(st, k)                             # where it walks to: nothing of the last ask dropped
     p = np.asarray(cur.get('pivot', c), np.float64)
@@ -103,6 +107,7 @@ def _begin(op, st):
     # the same targets with the center as the pivot: R (b - p) + p + m = R (b - c) + [R (c - p) + p + m - c]
     mc = PL._qmat(q) @ (c - p) + p + m - c
     inv = np.array(op.ob.matrix_world.inverted().to_3x3(), np.float64)
+    PL.along(st)
     return {'k': k, 'c': c, 'q': q / max(np.linalg.norm(q), 1e-30), 'mc': mc, 'inv': inv, 'val': {}}
 
 
@@ -169,6 +174,9 @@ def end_if_let_go(st):
     """No handle held any more: the next handle starts from the solver's answer, placed on the cloth."""
     if st.get('gz') is not None and not dragging():
         st['gz'] = None
+        PL.over(st)
+        if PL.let_go(st) or st.get('along'):
+            PL._write(st, {})
         return True
     return False
 
@@ -251,13 +259,14 @@ _syncing = [False]
 
 
 def _base_center(st, k):
-    """Pin k's weighted center where the run started (its start targets), in the object's space; None unknown."""
-    if st.get('base') is None:
+    """Pin k's weighted center where its moves count from (pin_live.base), in the object's space; None unknown."""
+    base = PL.base(st, k)
+    if base is None:
         return None
     W = st['W'][k]
     v = np.nonzero(W > 0)[0]
     w = W[v].astype(np.float64)
-    return (st['base'][v] * w[:, None]).sum(0) / max(w.sum(), 1e-12)
+    return (base[v] * w[:, None]).sum(0) / max(w.sum(), 1e-12)
 
 
 def numbers(st, k):
@@ -298,9 +307,10 @@ def _typed(self, context):
         return
     k = st['sel']
     cb = _base_center(st, k)
-    if cb is None:
+    if cb is None or st['ids'][k] in st.get('free', ()):
         return
     q = self.turn.to_quaternion()
+    st['along'] = None                                # a typed place: this pin alone
     PL._guard(st, lambda: PL._write(st, {'moves': {st['ids'][k]: {
         'pivot': cb.tolist(), 'quat': [q.w, q.x, q.y, q.z], 'move': list(self.move)}}}))
 
@@ -333,9 +343,13 @@ class AC9_PT_ToolPinLive(_ToolTab, bpy.types.Panel):
             return
         nb = context.window_manager.ac9_pin_live
         col = self.layout.column()
-        col.label(text=st['ids'][st['sel']], text_ctxt=CTX, translate=False, icon='PINNED')
-        col.prop(nb, 'move')
-        col.prop(nb, 'turn')
+        pid = st['ids'][st['sel']]
+        col.label(text=pid, text_ctxt=CTX, translate=False, icon='PINNED')
+        from .pin_list import draw_hold
+        draw_hold(col, pid, pid not in st.get('free', ()))
+        if pid not in st.get('free', ()):             # (one that only moves the cloth has no place to type in)
+            col.prop(nb, 'move')
+            col.prop(nb, 'turn')
 
 
 CLASSES = (AC9_GGT_PinLive, AC9_PinLiveNumbers, AC9_PT_ToolPinLive)

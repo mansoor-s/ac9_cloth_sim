@@ -260,6 +260,15 @@ class PinList(unittest.TestCase):
         self.assertEqual(bpy.ops.ac9_cloth_sim.pin_toggle(pin='pin-1'), {'FINISHED'})
         self.assertNotIn('on', PP.load()[0])
 
+    def test_hold_in_place_and_not(self):
+        pins = []
+        PP.new_pin(pins)
+        PP.save(bpy.context, pins)
+        self.assertEqual(bpy.ops.ac9_cloth_sim.pin_hold(pin='pin-1'), {'FINISHED'})
+        self.assertIs(PP.load()[0]['hold'], False)
+        self.assertEqual(bpy.ops.ac9_cloth_sim.pin_hold(pin='pin-1'), {'FINISHED'})
+        self.assertNotIn('hold', PP.load()[0])
+
     def test_focus_while_painting(self):
         from ac9_cloth_sim import focus
         from ac9_cloth_sim import guide_edit as GE
@@ -343,6 +352,15 @@ class PinList(unittest.TestCase):
         pins[0]['on'] = False
         PP.save(bpy.context, pins)
         self.assertFalse(PP.has_pins())
+        self.assertTrue(PP.has_pins(resting=True))
+        pins[0].pop('on')
+        pins[0]['hold'] = False                                              # it only moves the cloth: for Live alone
+        PP.save(bpy.context, pins)
+        self.assertEqual(PP.run_pins(None, ['A', 'B'], flat, fp, F)[0], [])
+        self.assertFalse(PP.has_pins())
+        out, _ = PP.run_pins(None, ['A', 'B'], flat, fp, F, resting=True)
+        self.assertEqual([(p['id'], p.get('rest', False), p.get('free', False)) for p in out],
+                         [('pin-1', False, True), ('pin-2', True, False)])
         self.assertTrue(PP.has_pins(resting=True))
 
 

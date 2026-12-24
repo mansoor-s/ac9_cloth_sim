@@ -226,6 +226,37 @@ class AC9_OT_pin_toggle(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class AC9_OT_pin_hold(bpy.types.Operator):
+    """Keep the cloth where this pin is. Off: the pin only moves the cloth, which falls again when you let go of it"""
+    bl_idname = "ac9_cloth_sim.pin_hold"
+    bl_label = "Hold in Place"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    pin: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return bool(PP.shown_pins(context))        # also in Live, as Use Pin
+
+    def execute(self, context):
+        pins, t = _folded(context)
+        p = PP.pin_by_id(pins, self.pin)
+        if p is None:
+            return {'CANCELLED'}
+        if p.get('hold', True):
+            p['hold'] = False
+        else:
+            p.pop('hold', None)
+        PP.save(context, pins, t)
+        _redraw(context)
+        return {'FINISHED'}
+
+
+def draw_hold(layout, pid, hold):
+    layout.operator("ac9_cloth_sim.pin_hold", text="Hold in Place", text_ctxt=CTX, emboss=False,
+                    icon='CHECKBOX_HLT' if hold else 'CHECKBOX_DEHLT').pin = pid
+
+
 # -- the name field (on the Scene, about the chosen pin) ------------------------------------------------------------
 
 def _get_name(self):
@@ -303,8 +334,10 @@ def draw_list(layout, context, spec):
         on = p.get('on', True)
         right = '!' if gone else (str(len(ok)) if ok else tx("empty"))
 
-        def toggle(row, p=p, on=on):            # use / rest (b3, user 12/15)
+        def toggle(row, p=p, on=on):            # hold in place / only move the cloth, use / rest (b3, user 12/15)
             sub = row.row(align=True)
+            sub.operator("ac9_cloth_sim.pin_hold", text="", icon='PINNED' if p.get('hold', True) else 'UNPINNED',
+                         emboss=False).pin = p['id']
             sub.operator("ac9_cloth_sim.pin_toggle", text="", icon='CHECKBOX_HLT' if on else 'CHECKBOX_DEHLT',
                          emboss=False).pin = p['id']
         sub = col.column(align=True)
@@ -376,6 +409,7 @@ class AC9_PT_ToolPin(_ToolTab, bpy.types.Panel):
             info.label(text=tx("Not painted yet"))
         if not p.get('on', True):
             info.label(text=tx("Resting: Simulate leaves it out"), icon='CHECKBOX_DEHLT')
+        draw_hold(layout, p['id'], p.get('hold', True))
         for n in gone:
             # a piece renamed or removed: its paint has no piece to hold (paint it again)
             r = layout.row()
@@ -402,7 +436,7 @@ class AC9_PT_ToolPin(_ToolTab, bpy.types.Panel):
 
 
 CLASSES = (AC9_OT_pin_select, AC9_OT_pin_new, AC9_OT_pin_remove, AC9_OT_pin_clear_paint, AC9_OT_pin_toggle,
-           AC9_PT_ToolPin)
+           AC9_OT_pin_hold, AC9_PT_ToolPin)
 
 
 def register():

@@ -81,7 +81,7 @@ class Session:
         from ..solver.runtime_guard import before_launch
         before_launch(environment)
         self.process=None;self.root=None;self.lease=None;self.poisoned=False;self.generation=0
-        self.python=str(Path(python).resolve());self.environment=dict(environment)
+        self.python=protocol.interpreter_path(python);self.environment=dict(environment)
         self.created=self.used=time.monotonic();self.token=uuid.uuid4().hex
         config=json.loads(Path(config_path).read_text(encoding='utf8'))
         self.variant=preload_config.variant_key(config);self.code=protocol.code_id()

@@ -26,6 +26,7 @@ from . import units as U
 from . import overlay
 from . import click_log as CL
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import toolbar as TB
 from . import view_visibility as VV
@@ -758,6 +759,7 @@ def _internal_segs(spec, M, visible=None):
     return _ilines['segs']
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     try:

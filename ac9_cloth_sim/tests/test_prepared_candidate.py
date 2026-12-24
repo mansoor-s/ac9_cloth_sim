@@ -95,10 +95,18 @@ class CandidateTests(unittest.TestCase):
   self.assertFalse(self.match(generation=4))
  def test_kill_signals_job_without_subprocess_wait(self):
   from unittest.mock import Mock
-  terminate=Mock();self.c.process.job.terminate=terminate
+  process_kill=Mock();self.proc.kill=process_kill
+  terminate=Mock()
+  if self.c.process.job is not None:
+   self.c.process.job.terminate=terminate
   with patch.object(C.subprocess,'run',side_effect=AssertionError('blocking subprocess')):
    self.c.process.kill()
-  terminate.assert_called_once()
+  process_kill.assert_called_once()
+  if C.os.name=='nt':
+   terminate.assert_called_once()
+  else:
+   self.assertIsNone(self.c.process.job)
+   terminate.assert_not_called()
  def loading(self):
   row=json.loads(self.c.status_path.read_text());row['phase']='loading';P.write(self.c.status_path,row)
  def pending(self):

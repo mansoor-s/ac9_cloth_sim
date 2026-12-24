@@ -23,6 +23,7 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 
 from .i18n import CTX, tx
+from . import redraw
 
 WIRE = (0.05, 0.05, 0.05, 0.55)
 # the tools that click the body: picking one with the body hidden shows it again (b-3, user 2026-11-29)
@@ -237,6 +238,7 @@ class AC9_PT_View3DShow(bpy.types.Panel):
 _wb = {'key': None}
 
 
+@redraw.drawing
 def _draw_wire():
     context = bpy.context
     props = getattr(context.scene, 'ac9_cloth_sim', None)

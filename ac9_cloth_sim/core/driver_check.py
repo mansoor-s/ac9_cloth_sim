@@ -37,6 +37,12 @@ OLD_DRIVER = ("The NVIDIA driver is older than this add-on needs (CUDA {0}, need
               "Update the NVIDIA driver with the NVIDIA App")
 
 
+def bundled_warning():
+    # Linux HIP uses external AMD Warp; Linux CUDA checks the driver like Windows.
+    from . import linux_backend
+    return None if linux_backend.current() == 'HIP' else warning()
+
+
 def warning(version=None, bundled=BUNDLED_CUDA):
     """(message, args) for the person when the driver is missing or older than the bundled CUDA, else None; the
     message is translated by the caller (tx). `version`: the driver's (major, minor) for tests, read when omitted."""

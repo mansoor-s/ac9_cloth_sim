@@ -14,7 +14,7 @@ import uuid
 
 SCHEMA = 1
 PREPARE_SCALARS = ('floor', 'live_gravity', 'local_gravity', 'hold_while_sewing',
-                   'mesh_size', 'native_three', 'fast_live', 'accurate_research',
+                   'mesh_size', 'native_three', 'fast_live', 'accurate_research', 'fast_preview',
                    'preset', 'fabric_weight', 'fabric_bending', 'watch')
 
 

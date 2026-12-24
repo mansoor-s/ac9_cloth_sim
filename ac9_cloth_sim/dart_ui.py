@@ -15,6 +15,7 @@ from . import units as U
 
 from . import draft_tool as T
 from . import pattern_view as PV
+from . import redraw
 from . import store
 from . import view_visibility as VV
 from .core import dart as DT
@@ -435,6 +436,7 @@ def folded_lines(spec, piece, seam):
     return [into, DT._rot(phi, A)(out)]
 
 
+@redraw.drawing
 def _draw_fold():
     context = bpy.context
     try:

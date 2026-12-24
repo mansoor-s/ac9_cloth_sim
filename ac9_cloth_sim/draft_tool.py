@@ -20,6 +20,7 @@ Shift+click picks more corners, edges and internal lines; a drag on one of them 
 """
 from . import messages as MSG
 from . import prepare_build as PB
+from . import redraw
 import copy
 import json
 import math
@@ -2476,6 +2477,7 @@ def _view_state(context):
     return spec, [h[1]], h, False, False
 
 
+@redraw.drawing
 def _draw_view():
     context = bpy.context
     if not VV.allows_pattern(context):
@@ -2921,6 +2923,7 @@ def _draw_fold_ab(context, spec):
         FS.draw_px(context, spec, s[0], s[1])
 
 
+@redraw.drawing
 def _draw_fold_sides():
     """The picked internal line's sides filled: A orange, B blue, Moves darker, Layers' side taken out hatched (user
     2026-10-25)."""
@@ -2935,6 +2938,7 @@ def _draw_fold_sides():
         pass
 
 
+@redraw.drawing
 def _draw_px():
     """The numbers on the pattern (DECISIONS cloth-sim-dimension-display-2026-10-23, seams changed 2026-10-23): the
     length of the edge or internal line under the cursor, with a row per seam on it (the difference to the partner,
